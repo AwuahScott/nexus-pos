@@ -26,6 +26,15 @@ def create_access_token(data: dict) -> str:
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, settings.secret_key, algorithm=settings.algorithm)
 
+def get_or_create_platform_settings(db: Session) -> models.PlatformSettings:
+    plat = db.get(models.PlatformSettings, 1)
+    if not plat:
+        plat = models.PlatformSettings(id=1)
+        db.add(plat)
+        db.commit()
+        db.refresh(plat)
+    return plat
+
 def get_current_user(
     token: Annotated[str, Depends(oauth2_scheme)],
     db: Session = Depends(get_db),
@@ -51,17 +60,59 @@ def get_current_user(
 
     if not user or not user.is_active:
         raise credentials_exception
-    if not user.organization or not user.organization.is_active:
+
+    # Super Admin bypasses organization subscription checks
+    if user.role == "super_admin":
+        return user
+
+    plat = get_or_create_platform_settings(db)
+    org = user.organization
+
+    if not org or not org.is_active:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Business subscription inactive. Contact platform support.",
+            detail={
+                "code": "ACCOUNT_SUSPENDED",
+                "message": "Your business account has been suspended. Send MoMo renewal to restore access.",
+                "momo_number": plat.momo_number,
+                "momo_name": plat.momo_name,
+                "support_whatsapp": plat.support_whatsapp,
+                "monthly_price_ghs": str(plat.monthly_price_ghs),
+            },
         )
+
+    # Automatic expiration check (including grace period)
+    now = datetime.now(timezone.utc)
+    cutoff = org.subscription_expires_at + timedelta(days=plat.grace_period_days)
+    if now > cutoff:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "code": "SUBSCRIPTION_EXPIRED",
+                "message": f"Subscription for {org.business_name} has expired. Please renew via MoMo to unlock.",
+                "business_name": org.business_name,
+                "expired_at": org.subscription_expires_at.isoformat(),
+                "momo_number": plat.momo_number,
+                "momo_name": plat.momo_name,
+                "support_whatsapp": plat.support_whatsapp,
+                "monthly_price_ghs": str(plat.monthly_price_ghs),
+            },
+        )
+
     return user
 
 def require_admin(current_user: Annotated[models.User, Depends(get_current_user)]) -> models.User:
-    if current_user.role != "admin":
+    if current_user.role not in ("admin", "super_admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Admin privileges required for this action.",
+        )
+    return current_user
+
+def require_super_admin(current_user: Annotated[models.User, Depends(get_current_user)]) -> models.User:
+    if current_user.role != "super_admin":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Platform Super Admin access required.",
         )
     return current_user

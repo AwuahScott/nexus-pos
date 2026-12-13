@@ -3,14 +3,57 @@ from decimal import Decimal
 from typing import List
 from pydantic import BaseModel, Field, ConfigDict
 
-# --- ONBOARDING & AUTH SCHEMAS ---
-class BusinessRegisterRequest(BaseModel):
+# --- PLATFORM SETTINGS & SUPER ADMIN SCHEMAS ---
+class PlatformSettingsOut(BaseModel):
+    momo_number: str
+    momo_name: str
+    support_whatsapp: str
+    monthly_price_ghs: Decimal
+    grace_period_days: int
+    model_config = ConfigDict(from_attributes=True)
+
+class PlatformSettingsUpdate(BaseModel):
+    momo_number: str = Field(..., min_length=10, max_length=30)
+    momo_name: str = Field(..., min_length=2, max_length=120)
+    support_whatsapp: str = Field(..., min_length=10, max_length=30)
+    monthly_price_ghs: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2)
+    grace_period_days: int = Field(..., ge=0, le=30)
+
+class SuperAdminSetupRequest(BaseModel):
     platform_key: str = Field(..., min_length=4)
+    full_name: str = Field(..., min_length=2, max_length=120)
+    username: str = Field(..., min_length=3, max_length=60)
+    password: str = Field(..., min_length=6)
+
+class SuperAdminOnboardOrg(BaseModel):
     business_name: str = Field(..., min_length=2, max_length=150)
+    owner_phone: str = Field(default="", max_length=30)
+    plan_name: str = Field(default="Standard", max_length=50)
+    max_shops: int = Field(default=1, ge=1, le=50)
+    initial_days: int = Field(default=30, ge=1, le=730)
     owner_full_name: str = Field(..., min_length=2, max_length=120)
     username: str = Field(..., min_length=3, max_length=60)
     password: str = Field(..., min_length=6)
 
+class SubscriptionExtendRequest(BaseModel):
+    days_to_add: int = Field(..., ge=1, le=730)
+    plan_name: str | None = None
+    max_shops: int | None = Field(default=None, ge=1, le=50)
+
+class OrganizationOut(BaseModel):
+    id: int
+    business_name: str
+    owner_phone: str
+    plan_name: str
+    max_shops: int
+    is_active: bool
+    subscription_expires_at: datetime
+    days_remaining: int
+    shop_count: int
+    user_count: int
+    created_at: datetime
+
+# --- AUTH & STAFF SCHEMAS ---
 class UserCreate(BaseModel):
     full_name: str = Field(..., min_length=2, max_length=120)
     username: str = Field(..., min_length=3, max_length=60)
@@ -20,7 +63,7 @@ class UserCreate(BaseModel):
 
 class UserOut(BaseModel):
     id: int
-    organization_id: int
+    organization_id: int | None
     full_name: str
     username: str
     role: str
@@ -32,6 +75,8 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     business_name: str
+    days_remaining: int | None = None
+    billing: PlatformSettingsOut | None = None
     user: UserOut
 
 # --- SHOP SCHEMAS ---
@@ -55,10 +100,6 @@ class ProductCreate(BaseModel):
     stock_qty: int = Field(..., ge=0)
     min_stock: int = Field(default=5, ge=0)
 
-class ProductRestock(BaseModel):
-    add_qty: int = Field(..., ge=0)
-    new_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
-
 class ProductUpdate(BaseModel):
     sku: str = Field(..., min_length=2, max_length=50)
     name: str = Field(..., min_length=2, max_length=200)
@@ -67,6 +108,9 @@ class ProductUpdate(BaseModel):
     stock_qty: int = Field(..., ge=0)
     min_stock: int = Field(default=5, ge=0)
 
+class ProductRestock(BaseModel):
+    add_qty: int = Field(..., ge=0)
+    new_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
 
 class ProductOut(ProductCreate):
     id: int

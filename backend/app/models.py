@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 from sqlalchemy import (
     String,
@@ -13,12 +13,30 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
+class PlatformSettings(Base):
+    __tablename__ = "platform_settings"
+
+    id: Mapped[int] = mapped_column(primary_key=True, default=1)
+    momo_number: Mapped[str] = mapped_column(String(30), default="0240000000", nullable=False)
+    momo_name: Mapped[str] = mapped_column(String(120), default="NexusPOS Ghana", nullable=False)
+    support_whatsapp: Mapped[str] = mapped_column(String(30), default="233240000000", nullable=False)
+    monthly_price_ghs: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("150.00"), nullable=False)
+    grace_period_days: Mapped[int] = mapped_column(Integer, default=3, nullable=False)
+
 class Organization(Base):
     __tablename__ = "organizations"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     business_name: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)
+    owner_phone: Mapped[str] = mapped_column(String(30), default="", nullable=False)
+    plan_name: Mapped[str] = mapped_column(String(50), default="Standard", nullable=False)
+    max_shops: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    subscription_expires_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc) + timedelta(days=30),
+        nullable=False,
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
     )
@@ -30,17 +48,17 @@ class User(Base):
     __tablename__ = "users"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
-    organization_id: Mapped[int] = mapped_column(
-        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    organization_id: Mapped[int | None] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True
     )
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     username: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), default="cashier", nullable=False)  # "admin" or "cashier"
+    role: Mapped[str] = mapped_column(String(20), default="cashier", nullable=False)
     shop_id: Mapped[int | None] = mapped_column(ForeignKey("shops.id", ondelete="SET NULL"), nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    organization: Mapped["Organization"] = relationship(back_populates="users")
+    organization: Mapped["Organization | None"] = relationship(back_populates="users")
 
 class Shop(Base):
     __tablename__ = "shops"

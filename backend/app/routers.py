@@ -1,5 +1,6 @@
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+import math
 import secrets
 import uuid
 from typing import Annotated
@@ -17,10 +18,23 @@ from app.auth import (
     verify_password,
     create_access_token,
     get_current_user,
+    get_or_create_platform_settings,
     require_admin,
+    require_super_admin,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["NexusPOS"])
+
+
+# --- HELPERS ---
+def as_utc(dt: datetime) -> datetime:
+    """Treat naive datetimes coming back from the database as UTC, so comparisons never raise TypeError."""
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def compute_days_remaining(expires_at: datetime) -> int:
+    delta = as_utc(expires_at) - datetime.now(timezone.utc)
+    return math.ceil(delta.total_seconds() / 86400)
 
 
 def get_verified_shop(db: Session, current_user: models.User, requested_shop_id: int) -> models.Shop:
@@ -40,38 +54,47 @@ def get_verified_shop(db: Session, current_user: models.User, requested_shop_id:
     return shop
 
 
-# --- 0. VENDOR-CONTROLLED BUSINESS ONBOARDING & AUTH ---
-@router.post("/auth/register-business", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
-def register_new_business(payload: schemas.BusinessRegisterRequest, db: Session = Depends(get_db)):
-    # Constant-time check against your secret PLATFORM_ADMIN_KEY
-    if not secrets.compare_digest(payload.platform_key, settings.platform_admin_key):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Invalid Platform Onboarding Key. Contact vendor to register a new business.",
-        )
+def build_org_out(db: Session, org: models.Organization) -> schemas.OrganizationOut:
+    shop_count = db.scalar(select(func.count(models.Shop.id)).where(models.Shop.organization_id == org.id)) or 0
+    user_count = db.scalar(select(func.count(models.User.id)).where(models.User.organization_id == org.id)) or 0
+    return schemas.OrganizationOut(
+        id=org.id,
+        business_name=org.business_name,
+        owner_phone=org.owner_phone,
+        plan_name=org.plan_name,
+        max_shops=org.max_shops,
+        is_active=org.is_active,
+        subscription_expires_at=org.subscription_expires_at,
+        days_remaining=compute_days_remaining(org.subscription_expires_at),
+        shop_count=shop_count,
+        user_count=user_count,
+        created_at=org.created_at,
+    )
 
-    org = models.Organization(business_name=payload.business_name.strip())
-    db.add(org)
-    try:
-        db.flush()  # Gets org.id before committing
-        owner = models.User(
-            organization_id=org.id,
-            full_name=payload.owner_full_name.strip(),
-            username=payload.username.lower().strip(),
-            hashed_password=hash_password(payload.password),
-            role="admin",
-            shop_id=None,
-        )
-        db.add(owner)
-        db.commit()
-        db.refresh(owner)
-        return owner
-    except IntegrityError:
-        db.rollback()
-        raise HTTPException(
-            status_code=400,
-            detail="Business name or username is already registered.",
-        )
+
+# --- 0. SUPER ADMIN SETUP & LOGIN ---
+@router.post("/auth/setup-super-admin", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
+def setup_super_admin(payload: schemas.SuperAdminSetupRequest, db: Session = Depends(get_db)):
+    if not secrets.compare_digest(payload.platform_key, settings.platform_admin_key):
+        raise HTTPException(status_code=403, detail="Invalid Platform Key.")
+
+    existing = db.scalars(select(models.User).where(models.User.role == "super_admin")).first()
+    if existing:
+        raise HTTPException(status_code=403, detail="Super Admin account already exists.")
+
+    get_or_create_platform_settings(db)
+    super_user = models.User(
+        organization_id=None,
+        full_name=payload.full_name.strip(),
+        username=payload.username.lower().strip(),
+        hashed_password=hash_password(payload.password),
+        role="super_admin",
+        shop_id=None,
+    )
+    db.add(super_user)
+    db.commit()
+    db.refresh(super_user)
+    return super_user
 
 
 @router.post("/auth/login", response_model=schemas.TokenResponse)
@@ -89,13 +112,56 @@ def login(
         raise HTTPException(status_code=401, detail="Incorrect username or password.")
     if not user.is_active:
         raise HTTPException(status_code=403, detail="Staff account disabled. Contact your administrator.")
-    if not user.organization or not user.organization.is_active:
-        raise HTTPException(status_code=403, detail="Business subscription inactive.")
+
+    plat = get_or_create_platform_settings(db)
+
+    if user.role == "super_admin":
+        token = create_access_token({"sub": user.username, "role": "super_admin"})
+        return schemas.TokenResponse(
+            access_token=token,
+            business_name="NexusPOS Platform Control",
+            days_remaining=None,
+            billing=schemas.PlatformSettingsOut.model_validate(plat),
+            user=schemas.UserOut.model_validate(user),
+        )
+
+    org = user.organization
+    if not org or not org.is_active:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "ACCOUNT_SUSPENDED",
+                "message": "Your business account is suspended. Send MoMo renewal to restore access.",
+                "momo_number": plat.momo_number,
+                "momo_name": plat.momo_name,
+                "support_whatsapp": plat.support_whatsapp,
+                "monthly_price_ghs": str(plat.monthly_price_ghs),
+            },
+        )
+
+    now = datetime.now(timezone.utc)
+    cutoff = as_utc(org.subscription_expires_at) + timedelta(days=plat.grace_period_days)
+    if now > cutoff:
+        raise HTTPException(
+            status_code=403,
+            detail={
+                "code": "SUBSCRIPTION_EXPIRED",
+                "message": f"Subscription for {org.business_name} has expired. Please renew via MoMo to unlock.",
+                "business_name": org.business_name,
+                "expired_at": org.subscription_expires_at.isoformat(),
+                "momo_number": plat.momo_number,
+                "momo_name": plat.momo_name,
+                "support_whatsapp": plat.support_whatsapp,
+                "monthly_price_ghs": str(plat.monthly_price_ghs),
+            },
+        )
 
     token = create_access_token({"sub": user.username, "org_id": user.organization_id, "role": user.role})
     return schemas.TokenResponse(
         access_token=token,
-        business_name=user.organization.business_name,
+        business_name=org.business_name,
+        days_remaining=compute_days_remaining(org.subscription_expires_at),
+        billing=schemas.PlatformSettingsOut.model_validate(plat),
         user=schemas.UserOut.model_validate(user),
     )
 
@@ -105,7 +171,120 @@ def read_current_user(current_user: Annotated[models.User, Depends(get_current_u
     return current_user
 
 
-# --- 1. STAFF USERS (SCOPED TO ORGANIZATION, ADMIN ONLY) ---
+# --- 1. SUPER ADMIN PLATFORM MANAGEMENT ---
+@router.get("/super/settings", response_model=schemas.PlatformSettingsOut)
+def get_platform_settings(
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    return get_or_create_platform_settings(db)
+
+
+@router.put("/super/settings", response_model=schemas.PlatformSettingsOut)
+def update_platform_settings(
+    payload: schemas.PlatformSettingsUpdate,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    plat = get_or_create_platform_settings(db)
+    plat.momo_number = payload.momo_number.strip()
+    plat.momo_name = payload.momo_name.strip()
+    plat.support_whatsapp = payload.support_whatsapp.strip()
+    plat.monthly_price_ghs = payload.monthly_price_ghs
+    plat.grace_period_days = payload.grace_period_days
+    db.commit()
+    db.refresh(plat)
+    return plat
+
+
+@router.get("/super/organizations", response_model=list[schemas.OrganizationOut])
+def list_all_organizations(
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    orgs = db.scalars(select(models.Organization).order_by(models.Organization.id.desc())).all()
+    return [build_org_out(db, org) for org in orgs]
+
+
+@router.post("/super/organizations", response_model=schemas.OrganizationOut, status_code=status.HTTP_201_CREATED)
+def onboard_client_organization(
+    payload: schemas.SuperAdminOnboardOrg,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    expires_at = datetime.now(timezone.utc) + timedelta(days=payload.initial_days)
+    org = models.Organization(
+        business_name=payload.business_name.strip(),
+        owner_phone=payload.owner_phone.strip(),
+        plan_name=payload.plan_name.strip(),
+        max_shops=payload.max_shops,
+        is_active=True,
+        subscription_expires_at=expires_at,
+    )
+    db.add(org)
+    try:
+        db.flush()  # Gets org.id before committing
+        owner = models.User(
+            organization_id=org.id,
+            full_name=payload.owner_full_name.strip(),
+            username=payload.username.lower().strip(),
+            hashed_password=hash_password(payload.password),
+            role="admin",
+            shop_id=None,
+        )
+        db.add(owner)
+        db.commit()
+        db.refresh(org)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail="Business name or admin username already exists.")
+    return build_org_out(db, org)
+
+
+@router.post("/super/organizations/{org_id}/extend", response_model=schemas.OrganizationOut)
+def extend_organization_subscription(
+    org_id: int,
+    payload: schemas.SubscriptionExtendRequest,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    org = db.get(models.Organization, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+
+    now = datetime.now(timezone.utc)
+    current_expiry = as_utc(org.subscription_expires_at)
+    # If already expired, start the new period from today; otherwise stack onto the remaining days
+    base_date = current_expiry if current_expiry > now else now
+    org.subscription_expires_at = base_date + timedelta(days=payload.days_to_add)
+    org.is_active = True
+    if payload.plan_name:
+        org.plan_name = payload.plan_name.strip()
+    if payload.max_shops is not None:
+        org.max_shops = payload.max_shops
+
+    db.commit()
+    db.refresh(org)
+    return build_org_out(db, org)
+
+
+@router.patch("/super/organizations/{org_id}/toggle-active", response_model=schemas.OrganizationOut)
+def toggle_organization_lock(
+    org_id: int,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    org = db.get(models.Organization, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+
+    org.is_active = not org.is_active
+    db.commit()
+    db.refresh(org)
+    return build_org_out(db, org)
+
+
+# --- 2. TENANT STAFF USERS ---
 @router.post("/users", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
 def create_staff_user(
     payload: schemas.UserCreate,
@@ -173,7 +352,7 @@ def toggle_user_active(
     return user
 
 
-# --- 2. SHOPS (SCOPED TO ORGANIZATION) ---
+# --- 3. SHOPS (WITH BRANCH LIMIT ENFORCEMENT) ---
 @router.get("/shops", response_model=list[schemas.ShopOut])
 def list_shops(
     db: Session = Depends(get_db),
@@ -191,8 +370,21 @@ def create_shop(
     db: Session = Depends(get_db),
     current_admin: models.User = Depends(require_admin),
 ):
+    org = db.get(models.Organization, current_admin.organization_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+
+    current_shop_count = db.scalar(
+        select(func.count(models.Shop.id)).where(models.Shop.organization_id == org.id)
+    ) or 0
+    if current_shop_count >= org.max_shops:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Plan limit reached ({org.max_shops} branch max on {org.plan_name}). Contact support to upgrade.",
+        )
+
     shop = models.Shop(
-        organization_id=current_admin.organization_id,
+        organization_id=org.id,
         **payload.model_dump(),
     )
     db.add(shop)
@@ -205,7 +397,7 @@ def create_shop(
     return shop
 
 
-# --- 3. PRODUCTS (SCOPED TO VERIFIED ORG SHOP) ---
+# --- 4. PRODUCTS ---
 @router.get("/products", response_model=list[schemas.ProductOut])
 def list_products(
     shop_id: int = Query(...),
@@ -247,32 +439,6 @@ def create_product(
     return product
 
 
-@router.patch("/products/{product_id}/restock", response_model=schemas.ProductOut)
-def restock_product(
-    product_id: int,
-    payload: schemas.ProductRestock,
-    db: Session = Depends(get_db),
-    current_admin: models.User = Depends(require_admin),
-):
-    product = db.scalars(
-        select(models.Product)
-        .join(models.Shop)
-        .where(
-            models.Product.id == product_id,
-            models.Shop.organization_id == current_admin.organization_id,
-        )
-    ).first()
-    if not product:
-        raise HTTPException(status_code=404, detail="Product not found in your organization.")
-
-    product.stock_qty += payload.add_qty
-    if payload.new_price is not None:
-        product.price = payload.new_price
-
-    db.commit()
-    db.refresh(product)
-    return product
-
 @router.put("/products/{product_id}", response_model=schemas.ProductOut)
 def update_product(
     product_id: int,
@@ -306,6 +472,7 @@ def update_product(
         raise HTTPException(status_code=400, detail=f"SKU '{payload.sku}' already exists in this branch.")
     return product
 
+
 @router.delete("/products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_product(
     product_id: int,
@@ -335,8 +502,34 @@ def delete_product(
     return None
 
 
+@router.patch("/products/{product_id}/restock", response_model=schemas.ProductOut)
+def restock_product(
+    product_id: int,
+    payload: schemas.ProductRestock,
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    product = db.scalars(
+        select(models.Product)
+        .join(models.Shop)
+        .where(
+            models.Product.id == product_id,
+            models.Shop.organization_id == current_admin.organization_id,
+        )
+    ).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found in your organization.")
 
-# --- 4. ATOMIC CHECKOUT & SALES ---
+    product.stock_qty += payload.add_qty
+    if payload.new_price is not None:
+        product.price = payload.new_price
+
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+# --- 5. ATOMIC CHECKOUT & SALES ---
 @router.post("/sales", response_model=schemas.SaleOut, status_code=status.HTTP_201_CREATED)
 def create_sale(
     payload: schemas.SaleCreate,
@@ -422,7 +615,7 @@ def list_sales(
     return db.scalars(stmt).all()
 
 
-# --- 5. ANALYTICS & DAILY CLOSING REPORT ---
+# --- 6. ANALYTICS & DAILY CLOSING REPORT ---
 @router.get("/analytics/summary", response_model=schemas.AnalyticsSummary)
 def get_analytics_summary(
     shop_id: int = Query(...),
