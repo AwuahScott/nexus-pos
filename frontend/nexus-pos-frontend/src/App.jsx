@@ -23,6 +23,9 @@ import {
   Banknote,
   Smartphone,
   CreditCard,
+  Menu,
+  ClipboardCheck,
+  ChevronUp,
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -35,187 +38,141 @@ const formatGHS = (value) => {
   })}`;
 };
 
-/* ------------------------------------------------------------------ */
-/*  DESIGN TOKENS + COMPONENT CLASSES                                  */
-/*  Forest green (trust, money) + brass (premium, highlights) on a     */
-/*  cool porcelain work surface. Tailwind handles layout; colour and   */
-/*  component styling live here so the palette changes in one place.   */
-/* ------------------------------------------------------------------ */
-const STYLES = `
-@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
-
-:root {
-  --ink: #13211B;
-  --ink-2: #4B5A52;
-  --ink-3: #7C8A82;
-  --paper: #F1F4F2;
-  --card: #FFFFFF;
-  --line: #DCE3DE;
-  --forest: #0D3B2E;
-  --forest-2: #145040;
-  --forest-3: #1D6A53;
-  --brass: #B8893B;
-  --brass-2: #D3A754;
-  --brass-soft: #F4E9D1;
-  --ok: #1F7A52;
-  --ok-soft: #DDF1E7;
-  --warn: #A9701A;
-  --warn-soft: #F8EBCF;
-  --danger: #A33A32;
-  --danger-soft: #F7E0DD;
-}
-
-.nx-root { font-family: 'Manrope', system-ui, sans-serif; color: var(--ink); background: var(--paper); font-variant-numeric: tabular-nums; }
-.nx-mono { font-family: 'IBM Plex Mono', ui-monospace, monospace; }
-
-.nx-card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
-.nx-label { display: block; font-size: 12px; font-weight: 600; color: var(--ink-2); margin-bottom: 6px; }
-.nx-input {
-  width: 100%; padding: 10px 12px; font-size: 14px; color: var(--ink);
-  background: #fff; border: 1px solid var(--line); border-radius: 10px;
-  transition: border-color .15s, box-shadow .15s;
-}
-.nx-input::placeholder { color: #A3AEA7; }
-.nx-input:focus { outline: none; border-color: var(--brass); box-shadow: 0 0 0 3px rgba(184,137,59,.22); }
-.nx-input:disabled { background: #EEF2EF; color: var(--ink-3); }
-
-.nx-btn {
-  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 10px 16px; font-size: 14px; font-weight: 700; border-radius: 10px;
-  border: 1px solid transparent; cursor: pointer; transition: background .15s, border-color .15s, transform .05s;
-}
-.nx-btn:active { transform: scale(.98); }
-.nx-btn:focus-visible, .nx-nav:focus-visible, .nx-tile:focus-visible, .nx-chip:focus-visible { outline: 3px solid rgba(184,137,59,.55); outline-offset: 2px; }
-.nx-btn:disabled { cursor: not-allowed; opacity: .55; }
-.nx-btn-primary { background: var(--forest); color: #fff; }
-.nx-btn-primary:hover:not(:disabled) { background: var(--forest-2); }
-.nx-btn-brass { background: var(--brass-2); color: #2A1E08; }
-.nx-btn-brass:hover:not(:disabled) { background: #E0B766; }
-.nx-btn-ghost { background: #fff; color: var(--ink); border-color: var(--line); }
-.nx-btn-ghost:hover:not(:disabled) { background: #F4F7F5; border-color: #C5CFC8; }
-.nx-btn-sm { padding: 7px 12px; font-size: 13px; border-radius: 8px; }
-
-.nx-side { background: var(--forest); color: #E4EEE8; }
-.nx-nav {
-  display: flex; align-items: center; gap: 12px; width: 100%; padding: 11px 14px;
-  border-radius: 10px; font-size: 14px; font-weight: 600; color: #A9C2B6;
-  background: transparent; border: 0; cursor: pointer; transition: background .15s, color .15s;
-}
-.nx-nav:hover { background: rgba(255,255,255,.06); color: #fff; }
-.nx-nav[data-active="true"] { background: rgba(211,167,84,.16); color: #F6E6C3; box-shadow: inset 3px 0 0 var(--brass-2); }
-
-.nx-chip {
-  padding: 7px 14px; font-size: 13px; font-weight: 600; border-radius: 999px; white-space: nowrap;
-  background: #fff; color: var(--ink-2); border: 1px solid var(--line); cursor: pointer; transition: all .15s;
-}
-.nx-chip:hover { border-color: var(--forest-3); color: var(--forest); }
-.nx-chip[data-active="true"] { background: var(--forest); border-color: var(--forest); color: #fff; }
-
-.nx-tile {
-  text-align: left; display: flex; flex-direction: column; justify-content: space-between; gap: 14px;
-  padding: 14px; min-height: 132px; background: #fff; border: 1px solid var(--line); border-radius: 14px;
-  cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .05s;
-}
-.nx-tile:hover:not(:disabled) { border-color: var(--forest-3); box-shadow: 0 6px 18px -10px rgba(13,59,46,.45); }
-.nx-tile:active:not(:disabled) { transform: scale(.985); }
-.nx-tile:disabled { background: #EEF1EF; cursor: not-allowed; }
-.nx-tile:disabled > * { opacity: .55; }
-
-.nx-pill { display: inline-flex; align-items: center; padding: 2px 9px; font-size: 11.5px; font-weight: 700; border-radius: 999px; }
-.nx-pill-ok { background: var(--ok-soft); color: var(--ok); }
-.nx-pill-warn { background: var(--warn-soft); color: var(--warn); }
-.nx-pill-danger { background: var(--danger-soft); color: var(--danger); }
-.nx-pill-brass { background: var(--brass-soft); color: #7A5718; }
-
-.nx-table { width: 100%; border-collapse: collapse; font-size: 14px; }
-.nx-table th { text-align: left; font-size: 12px; font-weight: 700; color: var(--ink-3); padding: 12px 16px; background: #F7F9F8; border-bottom: 1px solid var(--line); }
-.nx-table td { padding: 14px 16px; border-bottom: 1px solid var(--line); }
-.nx-table tr:last-child td { border-bottom: 0; }
-.nx-table th.text-right, .nx-table td.text-right { text-align: right; }
-
-.nx-ticket-foot { background: var(--forest); color: #E4EEE8; border-radius: 0 0 14px 14px; }
-.nx-dash { border-top: 1px dashed #C9D3CC; }
-
-.nx-kbd { font-family: 'IBM Plex Mono', monospace; font-size: 11px; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.12); }
-
-.nx-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
-.nx-scroll::-webkit-scrollbar-thumb { background: #C9D3CC; border-radius: 8px; }
-
-@media print {
-  @page { size: 80mm auto; margin: 0; }
-  body * { visibility: hidden !important; }
-  #thermal-receipt-area, #thermal-receipt-area * { visibility: visible !important; }
-  #thermal-receipt-area {
-    position: fixed; left: 0; top: 0; width: 72mm; margin: 0 4mm;
-    border-radius: 0 !important; box-shadow: none !important; background: #fff !important; color: #000 !important;
-  }
-}
-`;
-
-/* ------------------------------------------------------------------ */
-/*  Small presentational helpers                                       */
-/* ------------------------------------------------------------------ */
-const Field = ({ label, children, className = '' }) => (
-  <div className={className}>
-    <label className="nx-label">{label}</label>
-    {children}
-  </div>
-);
-
-const PageHead = ({ title, sub, children }) => (
-  <div className="flex flex-wrap items-end justify-between gap-3">
-    <div>
-      <h2 className="text-2xl font-extrabold tracking-tight">{title}</h2>
-      {sub && <p className="text-sm mt-0.5" style={{ color: 'var(--ink-2)' }}>{sub}</p>}
-    </div>
-    {children}
-  </div>
-);
-
-const Stat = ({ label, value, tone = 'ink', hint }) => {
-  const color = { ink: 'var(--ink)', ok: 'var(--ok)', warn: 'var(--warn)', brass: '#7A5718' }[tone];
-  return (
-    <div className="nx-card p-5">
-      <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>{label}</div>
-      <div className="text-3xl font-extrabold mt-1.5 tracking-tight" style={{ color }}>{value}</div>
-      {hint && <div className="text-xs mt-1" style={{ color: 'var(--ink-3)' }}>{hint}</div>}
-    </div>
-  );
+const formatDate = (value) => {
+  if (!value) return '—';
+  const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(value));
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return String(value);
+  return d.toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    ...(isDateOnly ? { timeZone: 'UTC' } : {}),
+  });
 };
 
-const stockState = (p) =>
-  p.stock_qty <= 0 ? 'out' : p.stock_qty <= p.min_stock ? 'low' : 'ok';
+/* ------------------------------------------------------------------ */
+/*  Shared class strings (full literals so Tailwind v4 can detect them) */
+/* ------------------------------------------------------------------ */
+const card = 'bg-slate-900 border border-slate-800 rounded-2xl';
+const inputCls =
+  'w-full px-3.5 py-2.5 bg-slate-950 border border-slate-800 rounded-xl text-sm text-slate-100 placeholder:text-slate-600 focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25 disabled:opacity-50';
+const btnPrimary =
+  'inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-11 rounded-xl bg-emerald-500 text-slate-950 font-bold text-sm hover:bg-emerald-400 active:scale-[0.98] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed';
+const btnGhost =
+  'inline-flex items-center justify-center gap-1.5 px-3.5 py-2 min-h-10 rounded-xl bg-slate-800/70 border border-slate-700/70 text-slate-200 text-sm font-medium hover:bg-slate-800 active:scale-[0.98] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed';
+const thCls = 'px-4 py-3 font-semibold whitespace-nowrap';
+const tdCls = 'px-4 py-3.5 whitespace-nowrap';
+
+const pillTones = {
+  ok: 'bg-emerald-500/15 text-emerald-300',
+  warn: 'bg-amber-400/15 text-amber-300',
+  danger: 'bg-rose-500/15 text-rose-300',
+  info: 'bg-indigo-500/15 text-indigo-300',
+};
+
+const Pill = ({ tone = 'ok', children }) => (
+  <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold ${pillTones[tone]}`}>
+    {children}
+  </span>
+);
+
+const Field = ({ label, children, className = '' }) => (
+  <div className={className}>
+    <label className="block text-xs font-medium text-slate-400 mb-1.5">{label}</label>
+    {children}
+  </div>
+);
+
+const PageTitle = ({ title, sub, children }) => (
+  <div className="flex flex-wrap items-end justify-between gap-3">
+    <div className="min-w-0">
+      <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">{title}</h2>
+      {sub && <p className="text-xs sm:text-sm text-slate-400 mt-0.5">{sub}</p>}
+    </div>
+    {children && <div className="flex flex-wrap items-center gap-2">{children}</div>}
+  </div>
+);
+
+const statTones = {
+  ink: 'text-white',
+  ok: 'text-emerald-400',
+  warn: 'text-amber-300',
+  info: 'text-indigo-300',
+};
+
+const Stat = ({ label, value, tone = 'ink', hint }) => (
+  <div className={`${card} p-4 sm:p-5`}>
+    <div className="text-xs sm:text-sm text-slate-400">{label}</div>
+    <div className={`text-xl sm:text-2xl lg:text-3xl font-extrabold mt-1 tracking-tight break-words ${statTones[tone]}`}>
+      {value}
+    </div>
+    {hint && <div className="text-xs text-slate-500 mt-1">{hint}</div>}
+  </div>
+);
+
+const TableWrap = ({ children, minWidth = 'min-w-[640px]' }) => (
+  <div className={`${card} overflow-hidden`}>
+    <div className="overflow-x-auto thin-scroll">
+      <table className={`w-full text-left text-sm ${minWidth}`}>{children}</table>
+    </div>
+  </div>
+);
+
+const stockState = (p) => (p.stock_qty <= 0 ? 'out' : p.stock_qty <= p.min_stock ? 'low' : 'ok');
 
 const PAYMENT_METHODS = [
-  { id: 'Cash', icon: Banknote },
-  { id: 'Mobile Money', icon: Smartphone },
-  { id: 'Card', icon: CreditCard },
+  { id: 'Cash', icon: Banknote, dot: 'bg-emerald-400' },
+  { id: 'MTN MoMo', icon: Smartphone, dot: 'bg-amber-400' },
+  { id: 'Telecel Cash', icon: Smartphone, dot: 'bg-rose-500' },
+  { id: 'AT Money', icon: Smartphone, dot: 'bg-sky-400' },
+  { id: 'Bank Card', icon: CreditCard, dot: 'bg-indigo-400' },
 ];
 
+const TAB_TITLES = {
+  pos: 'POS Terminal',
+  zreport: 'Shift Closing (Z-Report)',
+  analytics: 'Analytics & KPIs',
+  inventory: 'Inventory Catalog',
+  sales: 'Sales Ledger',
+  shops: 'Branch Stores',
+  staff: 'Staff & Roles',
+};
+
+const QUICK_CASH = [10, 20, 50, 100, 200];
+
 export default function App() {
-  // Auth state
+  // Auth
   const [token, setToken] = useState(() => localStorage.getItem('nexus_token') || '');
   const [currentUser, setCurrentUser] = useState(() => {
-    const saved = localStorage.getItem('nexus_user');
-    return saved ? JSON.parse(saved) : null;
+    try {
+      const saved = localStorage.getItem('nexus_user');
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
   });
   const [authMode, setAuthMode] = useState('login'); // 'login' | 'setup'
   const [authForm, setAuthForm] = useState({ full_name: '', username: '', password: '' });
   const [authError, setAuthError] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
-  // Navigation & Shop state
+  // Navigation & layout
   const [activeTab, setActiveTab] = useState('pos');
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [cartOpen, setCartOpen] = useState(false);
   const [shops, setShops] = useState([]);
   const [selectedShopId, setSelectedShopId] = useState(null);
 
-  // Domain Data
+  // Domain data
   const [products, setProducts] = useState([]);
   const [sales, setSales] = useState([]);
   const [usersList, setUsersList] = useState([]);
   const [analytics, setAnalytics] = useState({ today_revenue: 0, total_orders: 0, low_stock_count: 0 });
+  const [zReport, setZReport] = useState(null);
+  const [zLoading, setZLoading] = useState(false);
 
-  // POS Cart & Search
+  // POS
   const [searchQuery, setSearchQuery] = useState('');
   const [category, setCategory] = useState('All');
   const [cart, setCart] = useState([]);
@@ -226,7 +183,7 @@ export default function App() {
   const [receiptMeta, setReceiptMeta] = useState(null); // { cashier, tendered }
   const searchInputRef = useRef(null);
 
-  // Modals / Forms
+  // Forms & misc
   const [toast, setToast] = useState(null);
   const [inventoryQuery, setInventoryQuery] = useState('');
   const [newProduct, setNewProduct] = useState({
@@ -237,7 +194,7 @@ export default function App() {
     stock_qty: '',
     min_stock: 5,
   });
-  const [restockModal, setRestockModal] = useState(null); // { product, add_qty, new_price }
+  const [restockModal, setRestockModal] = useState(null);
   const [newShop, setNewShop] = useState({ name: '', location: '', status: 'Active' });
   const [newStaff, setNewStaff] = useState({
     full_name: '',
@@ -258,14 +215,16 @@ export default function App() {
     if (options.body && !(options.body instanceof URLSearchParams)) {
       headers['Content-Type'] = 'application/json';
     }
-
     const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
     if (res.status === 401) {
       handleLogout();
       throw new Error('Session expired. Please sign in again.');
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.detail || 'Request failed');
+    if (!res.ok) {
+      const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join(', ') : data.detail;
+      throw new Error(detail || 'Request failed');
+    }
     return data;
   };
 
@@ -278,7 +237,11 @@ export default function App() {
     setShops([]);
     setProducts([]);
     setSales([]);
+    setZReport(null);
     setSelectedShopId(null);
+    setSidebarOpen(false);
+    setCartOpen(false);
+    setActiveTab('pos');
   };
 
   const handleAuthSubmit = async (e) => {
@@ -327,33 +290,55 @@ export default function App() {
     }
   };
 
-  // Load shops when logged in
+  // Refresh the signed-in user from the server (also logs out on 401)
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    apiFetch('/auth/me')
+      .then((u) => {
+        if (cancelled) return;
+        setCurrentUser(u);
+        localStorage.setItem('nexus_user', JSON.stringify(u));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  // Load shops (and staff for admins) once signed in
   useEffect(() => {
     if (!token || !currentUser) return;
     loadInitialData();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, currentUser]);
+  }, [token, currentUser?.id, currentUser?.role, currentUser?.shop_id]);
 
-  // Reload branch data when selectedShopId changes
+  // Reload branch data when the branch changes
   useEffect(() => {
     if (!token || !selectedShopId) return;
     loadBranchData(selectedShopId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedShopId, token]);
 
+  // Load the Z-report whenever its tab is opened or the branch changes
+  useEffect(() => {
+    if (!token || !selectedShopId || activeTab !== 'zreport') return;
+    loadZReport(selectedShopId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, selectedShopId, token]);
+
   const loadInitialData = async () => {
     try {
       const shopData = await apiFetch('/shops');
       setShops(shopData);
-      if (currentUser?.role === 'cashier' && currentUser?.shop_id) {
-        setSelectedShopId(currentUser.shop_id);
+      if (currentUser?.role === 'cashier') {
+        setSelectedShopId(currentUser.shop_id || null);
       } else if (shopData.length > 0) {
         setSelectedShopId((prev) => prev || shopData[0].id);
       }
-
       if (currentUser?.role === 'admin') {
-        const staffData = await apiFetch('/users');
-        setUsersList(staffData);
+        setUsersList(await apiFetch('/users'));
       }
     } catch (err) {
       showToast(err.message, 'error');
@@ -368,17 +353,27 @@ export default function App() {
       ]);
       setProducts(prodData);
       setSales(salesData);
-
       if (currentUser?.role === 'admin') {
-        const stats = await apiFetch(`/analytics/summary?shop_id=${shopId}`);
-        setAnalytics(stats);
+        setAnalytics(await apiFetch(`/analytics/summary?shop_id=${shopId}`));
       }
     } catch (err) {
       showToast(err.message, 'error');
     }
   };
 
-  // POS Cart Helpers
+  const loadZReport = async (shopId) => {
+    setZLoading(true);
+    try {
+      setZReport(await apiFetch(`/analytics/daily-closing?shop_id=${shopId}`));
+    } catch (err) {
+      setZReport(null);
+      showToast(err.message, 'error');
+    } finally {
+      setZLoading(false);
+    }
+  };
+
+  /* ---------------- Cart helpers ---------------- */
   const addToCart = (product) => {
     if (product.stock_qty <= 0) {
       showToast(`${product.name} is out of stock.`, 'error');
@@ -388,7 +383,7 @@ export default function App() {
       const existing = prev.find((item) => item.product.id === product.id);
       if (existing) {
         if (existing.quantity >= product.stock_qty) {
-          showToast(`Only ${product.stock_qty} units left in stock.`, 'error');
+          showToast(`Only ${product.stock_qty} units of ${product.name} in stock.`, 'error');
           return prev;
         }
         return prev.map((item) =>
@@ -397,20 +392,6 @@ export default function App() {
       }
       return [...prev, { product, quantity: 1 }];
     });
-  };
-
-  const handleBarcodeEnter = (e) => {
-    if (e.key !== 'Enter') return;
-    e.preventDefault();
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return;
-    const exactMatch = products.find((p) => p.sku.toLowerCase() === q);
-    if (exactMatch) {
-      addToCart(exactMatch);
-      setSearchQuery('');
-    } else {
-      showToast(`No item with SKU "${searchQuery.trim()}" in this branch.`, 'error');
-    }
   };
 
   const updateCartQty = (productId, delta) => {
@@ -433,7 +414,7 @@ export default function App() {
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const tenderedNum = tendered === '' ? null : Number(tendered);
   const changeDue = paymentMethod === 'Cash' && tenderedNum !== null ? tenderedNum - cartTotal : null;
-  const shortfall = changeDue !== null && changeDue < 0;
+  const shortfall = changeDue !== null && changeDue < -0.0001;
 
   const handleCheckout = async () => {
     if (!selectedShopId || cart.length === 0 || checkoutLoading || shortfall) return;
@@ -448,11 +429,12 @@ export default function App() {
         }),
       });
       setReceiptMeta({
-        cashier: currentUser.full_name,
+        cashier: currentUser?.full_name,
         tendered: paymentMethod === 'Cash' ? tenderedNum : null,
       });
       setCart([]);
       setTendered('');
+      setCartOpen(false);
       setReceiptModalSale(sale);
       showToast(`Sale completed: ${sale.receipt_number}`);
       await loadBranchData(selectedShopId);
@@ -463,9 +445,42 @@ export default function App() {
     }
   };
 
-  // Counter shortcuts: F2 = focus scanner, F9 = charge
+  const closeReceipt = () => {
+    setReceiptModalSale(null);
+    setReceiptMeta(null);
+    setTimeout(() => searchInputRef.current?.focus(), 50);
+  };
+
+  // Barcode scanners type the SKU and press Enter
+  const handleBarcodeEnter = (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const raw = searchQuery.trim();
+    if (!raw) return;
+    const q = raw.toLowerCase();
+    const exact = products.find((p) => p.sku.toLowerCase() === q);
+    if (exact) {
+      addToCart(exact);
+      setSearchQuery('');
+      return;
+    }
+    if (filteredProducts.length === 1) {
+      addToCart(filteredProducts[0]);
+      setSearchQuery('');
+      return;
+    }
+    if (filteredProducts.length === 0) {
+      showToast(`No item matches "${raw}" in this branch.`, 'error');
+    }
+  };
+
+  // Keyboard: F2 focus scanner, F9 charge, Esc closes drawers
   useEffect(() => {
     const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setSidebarOpen(false);
+        setCartOpen(false);
+      }
       if (!token || activeTab !== 'pos' || receiptModalSale) return;
       if (e.key === 'F2') {
         e.preventDefault();
@@ -480,14 +495,7 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  // Return focus to the scanner when a receipt is closed
-  const closeReceipt = () => {
-    setReceiptModalSale(null);
-    setReceiptMeta(null);
-    setTimeout(() => searchInputRef.current?.focus(), 50);
-  };
-
-  // Admin Actions
+  /* ---------------- Admin actions ---------------- */
   const handleCreateProduct = async (e) => {
     e.preventDefault();
     if (!selectedShopId) {
@@ -537,11 +545,13 @@ export default function App() {
   const handleCreateShop = async (e) => {
     e.preventDefault();
     try {
-      const created = await apiFetch('/shops', { method: 'POST', body: JSON.stringify(newShop) });
+      const created = await apiFetch('/shops', {
+        method: 'POST',
+        body: JSON.stringify({ name: newShop.name, location: newShop.location, status: 'Active' }),
+      });
       setNewShop({ name: '', location: '', status: 'Active' });
       showToast(`Branch "${created.name}" created.`);
-      const updatedShops = await apiFetch('/shops');
-      setShops(updatedShops);
+      setShops(await apiFetch('/shops'));
       if (!selectedShopId) setSelectedShopId(created.id);
     } catch (err) {
       showToast(err.message, 'error');
@@ -579,7 +589,7 @@ export default function App() {
     }
   };
 
-  // Derived data (hooks must stay above the early return below)
+  /* ---------------- Derived data (hooks stay above the early return) ---------------- */
   const categories = useMemo(
     () => ['All', ...Array.from(new Set(products.map((p) => p.category).filter(Boolean)))],
     [products]
@@ -598,10 +608,13 @@ export default function App() {
 
   const inventoryRows = useMemo(() => {
     const q = inventoryQuery.toLowerCase();
-    return products.filter(
-      (p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q)
-    );
+    return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
   }, [products, inventoryQuery]);
+
+  const lowStockCount = useMemo(
+    () => products.filter((p) => p.stock_qty <= p.min_stock).length,
+    [products]
+  );
 
   const topItems = useMemo(() => {
     const map = {};
@@ -612,10 +625,136 @@ export default function App() {
         row.revenue += Number(i.unit_price) * i.quantity;
       })
     );
-    return Object.values(map).sort((a, b) => b.qty - a.qty).slice(0, 5);
+    return Object.values(map)
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 5);
   }, [sales]);
 
-  const paymentSplit = useMemo(() => {
+  /* ================= LOGIN / FIRST-TIME SETUP ================= */
+  if (!token || !currentUser) {
+    return (
+      <div className="min-h-dvh bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
+        <div className={`${card} w-full max-w-md p-6 sm:p-8 shadow-2xl shadow-black/40`}>
+          <div className="flex items-center gap-3 mb-6">
+            <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <Store className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-xl font-extrabold tracking-tight text-white">NexusPOS</h1>
+              <p className="text-xs text-slate-400">Multi-branch retail & inventory</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-6">
+            {[
+              { id: 'login', label: 'Staff sign in' },
+              { id: 'setup', label: 'First-time setup' },
+            ].map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => {
+                  setAuthMode(m.id);
+                  setAuthError('');
+                }}
+                className={`py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition ${
+                  authMode === m.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          {authMode === 'setup' && (
+            <p className="text-xs text-slate-400 mb-4 leading-relaxed">
+              Use this once on a new installation. The owner account can add branches and staff afterwards.
+            </p>
+          )}
+
+          {authError && (
+            <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{authError}</span>
+            </div>
+          )}
+
+          <form onSubmit={handleAuthSubmit} className="space-y-4">
+            {authMode === 'setup' && (
+              <Field label="Owner full name">
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Kwame Mensah"
+                  value={authForm.full_name}
+                  onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+            )}
+            <Field label="Username">
+              <input
+                type="text"
+                required
+                autoComplete="username"
+                autoCapitalize="none"
+                value={authForm.username}
+                onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
+                className={inputCls}
+              />
+            </Field>
+            <Field label="Password">
+              <input
+                type="password"
+                required
+                minLength={6}
+                autoComplete={authMode === 'setup' ? 'new-password' : 'current-password'}
+                placeholder="At least 6 characters"
+                value={authForm.password}
+                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                className={inputCls}
+              />
+            </Field>
+            <button type="submit" disabled={authLoading} className={`${btnPrimary} w-full`}>
+              <Lock className="w-4 h-4" />
+              {authLoading ? 'Signing in…' : authMode === 'setup' ? 'Create owner account' : 'Sign in'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  /* ================= SIGNED-IN SHELL ================= */
+  const isAdmin = currentUser.role === 'admin';
+  const activeShop = shops.find((s) => s.id === selectedShopId);
+
+  const navItems = isAdmin
+    ? [
+        { id: 'pos', icon: ShoppingCart },
+        { id: 'zreport', icon: ClipboardCheck },
+        { id: 'analytics', icon: BarChart3 },
+        { id: 'inventory', icon: Package, badge: lowStockCount },
+        { id: 'sales', icon: Receipt },
+        { id: 'shops', icon: Store },
+        { id: 'staff', icon: Users },
+      ]
+    : [
+        { id: 'pos', icon: ShoppingCart },
+        { id: 'zreport', icon: ClipboardCheck },
+        { id: 'sales', icon: Receipt },
+      ];
+
+  const goTo = (id) => {
+    setActiveTab(id);
+    setSidebarOpen(false);
+  };
+
+  const zRows = zReport?.breakdown || [];
+  const zRevenue = Number(zReport?.total_revenue || 0);
+  const cashRow = zRows.find((r) => String(r.payment_method).toLowerCase() === 'cash');
+
+  const paymentSplit = (() => {
     const map = {};
     sales.forEach((s) => {
       map[s.payment_method] = (map[s.payment_method] || 0) + Number(s.total_amount);
@@ -624,725 +763,719 @@ export default function App() {
     return Object.entries(map)
       .map(([method, amount]) => ({ method, amount, pct: total ? (amount / total) * 100 : 0 }))
       .sort((a, b) => b.amount - a.amount);
-  }, [sales]);
+  })();
 
-  const stockValue = useMemo(
-    () => products.reduce((sum, p) => sum + Number(p.price) * p.stock_qty, 0),
-    [products]
-  );
+  const stockValue = products.reduce((sum, p) => sum + Number(p.price) * p.stock_qty, 0);
 
-  /* ================= LOGIN / FIRST-TIME SETUP ================= */
-  if (!token || !currentUser) {
-    return (
-      <div className="nx-root min-h-screen grid lg:grid-cols-2">
-        <style>{STYLES}</style>
-
-        <div className="nx-side hidden lg:flex flex-col justify-between p-12">
-          <div className="flex items-center gap-3">
-            <div
-              className="w-11 h-11 rounded-xl flex items-center justify-center"
-              style={{ background: 'rgba(211,167,84,.18)', color: 'var(--brass-2)' }}
-            >
-              <Store className="w-6 h-6" />
-            </div>
-            <span className="text-xl font-extrabold tracking-tight text-white">NexusPOS</span>
-          </div>
-
-          <div className="max-w-md">
-            <h1 className="text-4xl font-extrabold leading-tight text-white tracking-tight">
-              Every branch, one counter.
-            </h1>
-            <p className="mt-4 text-base leading-relaxed" style={{ color: '#A9C2B6' }}>
-              Sell, restock and review each shop's takings from one place — with cashiers locked to
-              the branch they work in.
+  /* ---------------- Cart panel (shared by desktop column + mobile drawer) ---------------- */
+  const renderCart = (inDrawer = false) => (
+    <div
+      className={`flex flex-col min-h-0 bg-slate-900 border border-slate-800 overflow-hidden ${
+        inDrawer ? 'rounded-t-3xl max-h-[92dvh] border-b-0' : 'rounded-2xl max-h-[calc(100dvh-7rem)]'
+      }`}
+    >
+      {inDrawer && <div className="mx-auto mt-2.5 h-1.5 w-10 rounded-full bg-slate-700 shrink-0" />}
+      <div className="px-4 sm:px-5 pt-4 pb-3 flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <ShoppingCart className="w-5 h-5 text-emerald-400 shrink-0" />
+          <div>
+            <h3 className="font-bold text-white leading-tight">Current order</h3>
+            <p className="text-xs text-slate-500">
+              {cartCount === 0 ? 'No items yet' : `${cartCount} item${cartCount === 1 ? '' : 's'}`}
             </p>
           </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {cart.length > 0 && (
+            <button
+              onClick={() => {
+                setCart([]);
+                setTendered('');
+              }}
+              className={`${btnGhost} text-rose-300`}
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Clear
+            </button>
+          )}
+          {inDrawer && (
+            <button onClick={() => setCartOpen(false)} aria-label="Close order" className={`${btnGhost} px-2.5`}>
+              <X className="w-4 h-4" />
+            </button>
+          )}
+        </div>
+      </div>
 
-          <p className="text-sm" style={{ color: '#7FA091' }}>
-            Prices in Ghana cedis · Cash, Mobile Money and Card
-          </p>
+      <div className="flex-1 min-h-24 overflow-y-auto thin-scroll border-y border-slate-800">
+        {cart.length === 0 ? (
+          <div className="px-5 py-10 text-center text-sm text-slate-500">
+            Tap an item or scan a barcode to start a sale.
+          </div>
+        ) : (
+          <ul className="divide-y divide-slate-800/80">
+            {cart.map(({ product, quantity }) => (
+              <li key={product.id} className="px-4 sm:px-5 py-3 flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-white truncate">{product.name}</div>
+                  <div className="text-xs text-slate-500">{formatGHS(product.price)} each</div>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    aria-label={`Remove one ${product.name}`}
+                    onClick={() => updateCartQty(product.id, -1)}
+                    className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 flex items-center justify-center"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </button>
+                  <span className="w-7 text-center text-sm font-bold">{quantity}</span>
+                  <button
+                    aria-label={`Add one ${product.name}`}
+                    onClick={() => updateCartQty(product.id, 1)}
+                    className="w-9 h-9 rounded-lg bg-slate-800 hover:bg-slate-700 flex items-center justify-center"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="w-[5.5rem] text-right text-sm font-bold text-white shrink-0">
+                  {formatGHS(Number(product.price) * quantity)}
+                </div>
+                <button
+                  aria-label={`Remove ${product.name} from order`}
+                  onClick={() => updateCartQty(product.id, -quantity)}
+                  className="p-1 text-slate-500 hover:text-rose-400"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      <div className="px-4 sm:px-5 py-4 space-y-3.5 shrink-0 overflow-y-auto thin-scroll max-h-[62%]">
+        <div>
+          <div className="text-xs font-medium text-slate-400 mb-1.5">Payment method</div>
+          <div className="grid grid-cols-3 gap-2">
+            {PAYMENT_METHODS.map(({ id, icon: Icon, dot }) => {
+              const active = paymentMethod === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setPaymentMethod(id)}
+                  aria-pressed={active}
+                  className={`relative flex flex-col items-center gap-1 px-1 py-2.5 min-h-14 rounded-xl border text-[11px] font-semibold leading-tight text-center transition ${
+                    active
+                      ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <span className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${dot}`} />
+                  <Icon className="w-4 h-4" />
+                  {id}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex items-center justify-center p-6">
-          <div className="w-full max-w-md">
-            <div className="lg:hidden flex items-center gap-3 mb-8">
-              <div
-                className="w-10 h-10 rounded-xl flex items-center justify-center"
-                style={{ background: 'var(--forest)', color: 'var(--brass-2)' }}
-              >
-                <Store className="w-5 h-5" />
-              </div>
-              <span className="text-lg font-extrabold tracking-tight">NexusPOS</span>
+        {paymentMethod === 'Cash' && cart.length > 0 && (
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="number"
+                min="0"
+                step="0.01"
+                inputMode="decimal"
+                placeholder="Cash received"
+                aria-label="Cash received"
+                value={tendered}
+                onChange={(e) => setTendered(e.target.value)}
+                className={inputCls}
+              />
+              <button type="button" onClick={() => setTendered(cartTotal.toFixed(2))} className={`${btnGhost} shrink-0`}>
+                Exact
+              </button>
             </div>
-
-            <h2 className="text-2xl font-extrabold tracking-tight">
-              {authMode === 'setup' ? 'Create the owner account' : 'Sign in to your terminal'}
-            </h2>
-            <p className="text-sm mt-1 mb-6" style={{ color: 'var(--ink-2)' }}>
-              {authMode === 'setup'
-                ? 'Use this once, on a new installation. The owner can add branches and staff afterwards.'
-                : 'Use the username and password your owner gave you.'}
-            </p>
-
-            <div className="grid grid-cols-2 gap-1 p-1 rounded-xl mb-6" style={{ background: '#E6EBE8' }}>
-              {[
-                { id: 'login', label: 'Staff sign in' },
-                { id: 'setup', label: 'First-time setup' },
-              ].map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setAuthMode(m.id);
-                    setAuthError('');
-                  }}
-                  className="py-2 text-sm font-bold rounded-lg transition cursor-pointer"
-                  style={
-                    authMode === m.id
-                      ? { background: '#fff', color: 'var(--forest)', boxShadow: '0 1px 3px rgba(0,0,0,.12)' }
-                      : { color: 'var(--ink-2)' }
-                  }
-                >
-                  {m.label}
+            <div className="flex gap-1.5 flex-wrap">
+              {QUICK_CASH.map((n) => (
+                <button key={n} type="button" onClick={() => setTendered(String(n))} className={`${btnGhost} px-3`}>
+                  {n}
                 </button>
               ))}
             </div>
-
-            {authError && (
+            {changeDue !== null && (
               <div
-                className="mb-4 p-3 rounded-xl text-sm flex items-start gap-2"
-                style={{ background: 'var(--danger-soft)', color: 'var(--danger)' }}
+                className={`flex items-center justify-between text-sm font-semibold px-3 py-2 rounded-lg ${
+                  shortfall ? 'bg-rose-500/15 text-rose-300' : 'bg-emerald-500/10 text-emerald-300'
+                }`}
               >
-                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{authError}</span>
+                <span>{shortfall ? 'Still to pay' : 'Change due'}</span>
+                <span>{formatGHS(Math.abs(changeDue))}</span>
               </div>
             )}
-
-            <form onSubmit={handleAuthSubmit} className="space-y-4">
-              {authMode === 'setup' && (
-                <Field label="Owner full name">
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Kwame Mensah"
-                    value={authForm.full_name}
-                    onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })}
-                    className="nx-input"
-                  />
-                </Field>
-              )}
-              <Field label="Username">
-                <input
-                  type="text"
-                  required
-                  autoComplete="username"
-                  value={authForm.username}
-                  onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Password">
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  autoComplete={authMode === 'setup' ? 'new-password' : 'current-password'}
-                  placeholder="At least 6 characters"
-                  value={authForm.password}
-                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <button type="submit" disabled={authLoading} className="nx-btn nx-btn-primary w-full py-3">
-                <Lock className="w-4 h-4" />
-                {authLoading
-                  ? 'Signing in…'
-                  : authMode === 'setup'
-                  ? 'Create owner account'
-                  : 'Sign in'}
-              </button>
-            </form>
           </div>
+        )}
+
+        <div className="flex items-end justify-between pt-1">
+          <span className="text-sm font-medium text-slate-400">Total</span>
+          <span className="text-3xl sm:text-4xl font-extrabold tracking-tight text-emerald-400">
+            {formatGHS(cartTotal)}
+          </span>
         </div>
+
+        <button
+          disabled={cart.length === 0 || checkoutLoading || shortfall}
+          onClick={handleCheckout}
+          className={`${btnPrimary} w-full min-h-12 text-base`}
+        >
+          {checkoutLoading ? 'Processing…' : `Charge ${formatGHS(cartTotal)}`}
+        </button>
       </div>
-    );
-  }
-
-  const isAdmin = currentUser.role === 'admin';
-  const activeShop = shops.find((s) => s.id === selectedShopId);
-
-  const navItems = isAdmin
-    ? [
-        { id: 'pos', label: 'Sell', icon: ShoppingCart },
-        { id: 'analytics', label: 'Analytics', icon: BarChart3 },
-        { id: 'inventory', label: 'Inventory', icon: Package },
-        { id: 'sales', label: 'Sales ledger', icon: Receipt },
-        { id: 'shops', label: 'Branches', icon: Store },
-        { id: 'staff', label: 'Staff & roles', icon: Users },
-      ]
-    : [
-        { id: 'pos', label: 'Sell', icon: ShoppingCart },
-        { id: 'sales', label: 'Sales ledger', icon: Receipt },
-      ];
-
-  const quickCash = [10, 20, 50, 100, 200];
+    </div>
+  );
 
   return (
-    <div className="nx-root h-screen flex overflow-hidden">
-      <style>{STYLES}</style>
-
+    <div className="h-dvh bg-slate-950 text-slate-100 flex overflow-hidden tabular-nums">
       {/* Toast */}
       {toast && (
         <div
           role="status"
-          className="fixed top-4 right-4 z-[60] px-4 py-3 rounded-xl text-sm font-semibold shadow-xl flex items-center gap-2"
-          style={
+          className={`fixed top-3 inset-x-3 sm:inset-x-auto sm:right-4 sm:top-4 z-[80] px-4 py-3 rounded-xl border text-sm font-medium shadow-xl flex items-center gap-2 ${
             toast.type === 'error'
-              ? { background: 'var(--danger)', color: '#fff' }
-              : { background: 'var(--forest)', color: '#fff' }
-          }
+              ? 'bg-rose-950/95 border-rose-500/40 text-rose-200'
+              : 'bg-emerald-950/95 border-emerald-500/40 text-emerald-200'
+          }`}
         >
           {toast.type === 'error' ? (
-            <AlertTriangle className="w-4 h-4" />
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
           ) : (
-            <CheckCircle2 className="w-4 h-4" style={{ color: 'var(--brass-2)' }} />
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
           )}
           <span>{toast.message}</span>
         </div>
       )}
 
-      {/* Sidebar */}
-      <aside className="nx-side w-64 shrink-0 flex flex-col justify-between p-4">
-        <div>
-          <div className="flex items-center gap-3 px-2 mb-6">
-            <div
-              className="w-10 h-10 rounded-xl flex items-center justify-center"
-              style={{ background: 'rgba(211,167,84,.18)', color: 'var(--brass-2)' }}
-            >
-              <Store className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="font-extrabold text-white tracking-tight leading-tight">NexusPOS</div>
-              <div className="text-xs" style={{ color: '#8FB0A1' }}>Connected to server</div>
-            </div>
-          </div>
+      {/* Sidebar backdrop (mobile / tablet) */}
+      {sidebarOpen && (
+        <div
+          className="fixed inset-0 z-40 bg-black/65 backdrop-blur-sm lg:hidden"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
 
-          <div className="mb-6">
-            <label className="block text-xs font-semibold px-2 mb-1.5" style={{ color: '#8FB0A1' }}>
-              Branch
-            </label>
-            {shops.length === 0 ? (
-              <div
-                className="px-3 py-2.5 rounded-xl text-xs leading-relaxed"
-                style={{ background: 'rgba(211,167,84,.14)', color: '#F0DBAA' }}
-              >
-                {isAdmin
-                  ? 'No branches yet. Open Branches and add your first shop.'
-                  : 'No branch assigned to you. Ask the owner to assign one.'}
+      {/* Sidebar: fixed on lg+, slide-over drawer below */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 w-72 max-w-[85vw] lg:static lg:z-auto lg:w-64 lg:max-w-none shrink-0 bg-slate-900 border-r border-slate-800 flex flex-col justify-between p-4 transition-transform duration-200 ease-out ${
+          sidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+        }`}
+        aria-label="Main navigation"
+      >
+        <div className="min-h-0 overflow-y-auto thin-scroll">
+          <div className="flex items-center justify-between gap-3 px-2 mb-6">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+                <Store className="w-5 h-5" />
               </div>
-            ) : (
-              <select
-                disabled={!isAdmin}
-                value={selectedShopId || ''}
-                onChange={(e) => {
-                  setSelectedShopId(Number(e.target.value));
-                  setCart([]);
-                  setCategory('All');
-                }}
-                className="w-full px-3 py-2.5 rounded-xl text-sm font-semibold text-white focus:outline-none disabled:opacity-80"
-                style={{ background: 'rgba(255,255,255,.08)', border: '1px solid rgba(255,255,255,.14)' }}
-              >
-                {shops.map((shop) => (
-                  <option key={shop.id} value={shop.id} style={{ color: '#13211B' }}>
-                    {shop.name}
-                  </option>
-                ))}
-              </select>
-            )}
+              <div>
+                <div className="font-extrabold text-white tracking-tight leading-tight">NexusPOS</div>
+                <div className="text-[11px] text-emerald-400 font-medium">Connected to server</div>
+              </div>
+            </div>
+            <button
+              className="lg:hidden p-2 -mr-2 text-slate-400 hover:text-white"
+              aria-label="Close menu"
+              onClick={() => setSidebarOpen(false)}
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
           <nav className="space-y-1">
             {navItems.map((item) => {
               const Icon = item.icon;
+              const active = activeTab === item.id;
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
-                  data-active={activeTab === item.id}
-                  className="nx-nav"
+                  onClick={() => goTo(item.id)}
+                  aria-current={active ? 'page' : undefined}
+                  className={`w-full flex items-center gap-3 px-3 min-h-11 rounded-xl text-sm font-semibold transition ${
+                    active
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                      : 'text-slate-400 border border-transparent hover:text-white hover:bg-slate-800/60'
+                  }`}
                 >
-                  <Icon className="w-[18px] h-[18px]" />
-                  <span>{item.label}</span>
+                  <Icon className="w-[18px] h-[18px] shrink-0" />
+                  <span className="flex-1 text-left">{TAB_TITLES[item.id]}</span>
+                  {item.badge > 0 && (
+                    <span
+                      title={`${item.badge} item${item.badge === 1 ? '' : 's'} at or below minimum stock`}
+                      className="min-w-5 h-5 px-1.5 inline-flex items-center justify-center rounded-full text-[11px] font-bold bg-amber-400/20 text-amber-300 border border-amber-400/40"
+                    >
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
           </nav>
         </div>
 
-        <div className="pt-4 space-y-3" style={{ borderTop: '1px solid rgba(255,255,255,.12)' }}>
+        <div className="pt-4 mt-4 border-t border-slate-800 space-y-3 shrink-0">
           <div className="px-2 flex items-center gap-2.5">
-            <div
-              className="w-9 h-9 rounded-lg flex items-center justify-center"
-              style={{ background: 'rgba(255,255,255,.1)', color: 'var(--brass-2)' }}
-            >
+            <div className="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center text-emerald-400">
               {isAdmin ? <ShieldCheck className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
             </div>
             <div className="min-w-0">
-              <div className="text-sm font-bold text-white truncate">{currentUser.full_name}</div>
-              <div className="text-xs capitalize" style={{ color: '#8FB0A1' }}>{currentUser.role}</div>
+              <div className="text-sm font-semibold text-white truncate">{currentUser.full_name}</div>
+              <div className="text-[11px] text-slate-400 capitalize">{currentUser.role}</div>
             </div>
           </div>
-          <button
-            onClick={handleLogout}
-            className="nx-btn nx-btn-sm w-full"
-            style={{ background: 'rgba(255,255,255,.08)', color: '#E4EEE8', border: '1px solid rgba(255,255,255,.14)' }}
-          >
+          <button onClick={handleLogout} className={`${btnGhost} w-full hover:text-rose-300`}>
             <LogOut className="w-4 h-4" /> Sign out
           </button>
         </div>
       </aside>
 
-      {/* Main */}
-      <main className="flex-1 overflow-y-auto nx-scroll p-6">
-        {/* ============ SELL ============ */}
-        {activeTab === 'pos' && (
-          <div className="grid grid-cols-1 xl:grid-cols-[1fr_400px] gap-6 items-start">
-            <div className="space-y-4 min-w-0">
-              <PageHead
-                title="Sell"
-                sub={activeShop ? `${activeShop.name} · ${activeShop.location}` : 'Pick or create a branch to start selling'}
-              >
-                <div className="relative w-full sm:w-96">
-                  <ScanBarcode className="w-[18px] h-[18px] absolute left-3.5 top-3" style={{ color: 'var(--forest-3)' }} />
+      {/* Workspace */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        {/* Top header */}
+        <header className="shrink-0 h-16 px-3 sm:px-6 flex items-center gap-3 bg-slate-950/90 backdrop-blur border-b border-slate-800 z-30">
+          <button
+            className="lg:hidden w-11 h-11 -ml-1 rounded-xl flex items-center justify-center text-slate-300 hover:bg-slate-800/70"
+            aria-label="Open menu"
+            onClick={() => setSidebarOpen(true)}
+          >
+            <Menu className="w-5 h-5" />
+            {isAdmin && lowStockCount > 0 && (
+              <span className="absolute ml-5 -mt-4 w-2.5 h-2.5 rounded-full bg-amber-400 border-2 border-slate-950" />
+            )}
+          </button>
+
+          <div className="min-w-0 flex-1">
+            <div className="text-sm sm:text-base font-bold text-white truncate">{TAB_TITLES[activeTab]}</div>
+            <div className="text-[11px] sm:text-xs text-slate-500 truncate">
+              {activeShop ? `${activeShop.name} · ${activeShop.location}` : 'No branch selected'}
+            </div>
+          </div>
+
+          {isAdmin ? (
+            shops.length > 0 && (
+              <div className="flex items-center gap-2 shrink-0">
+                <Store className="w-4 h-4 text-slate-500 hidden sm:block" />
+                <select
+                  aria-label="Active branch"
+                  value={selectedShopId || ''}
+                  onChange={(e) => {
+                    setSelectedShopId(Number(e.target.value));
+                    setCart([]);
+                    setCategory('All');
+                  }}
+                  className="max-w-[9.5rem] sm:max-w-56 px-3 py-2 min-h-10 bg-slate-900 border border-slate-800 rounded-xl text-sm font-medium text-white focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/25"
+                >
+                  {shops.map((shop) => (
+                    <option key={shop.id} value={shop.id}>
+                      {shop.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )
+          ) : (
+            <Pill tone="info">{activeShop?.name || 'Unassigned'}</Pill>
+          )}
+        </header>
+
+        {/* Main content */}
+        <main className="flex-1 overflow-y-auto thin-scroll p-3 sm:p-6">
+          {shops.length === 0 && (
+            <div className="mb-4 px-4 py-3 rounded-xl bg-amber-400/10 border border-amber-400/30 text-amber-200 text-sm">
+              {isAdmin
+                ? 'No branches yet. Open Branch Stores and create your first shop to start selling.'
+                : 'No branch is assigned to your account. Ask the owner to assign one.'}
+            </div>
+          )}
+
+          {/* ===== POS TERMINAL ===== */}
+          {activeTab === 'pos' && (
+            <div className={`grid gap-4 sm:gap-6 items-start lg:grid-cols-[minmax(0,1fr)_340px] xl:grid-cols-[minmax(0,1fr)_400px] ${cartCount > 0 ? 'pb-24 lg:pb-0' : ''}`}>
+              <div className="space-y-4 min-w-0">
+                <div className="relative">
+                  <ScanBarcode className="w-[18px] h-[18px] text-emerald-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                   <input
                     ref={searchInputRef}
                     type="text"
                     autoFocus
-                    placeholder="Scan a barcode or search items"
+                    autoCapitalize="none"
+                    autoComplete="off"
+                    placeholder="Scan barcode / SKU or search items"
+                    aria-label="Scan barcode or search items"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     onKeyDown={handleBarcodeEnter}
-                    className="nx-input pl-11 py-2.5"
-                    aria-label="Scan barcode or search items"
+                    className={`${inputCls} pl-11 pr-14 min-h-12`}
                   />
-                  <span
-                    className="nx-mono absolute right-3 top-2.5 text-[11px] px-1.5 py-0.5 rounded"
-                    style={{ background: '#E6EBE8', color: 'var(--ink-2)' }}
-                  >
+                  <kbd className="hidden lg:block absolute right-3 top-1/2 -translate-y-1/2 text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400 font-mono">
                     F2
-                  </span>
+                  </kbd>
                 </div>
-              </PageHead>
 
-              <div className="flex gap-2 overflow-x-auto nx-scroll pb-1">
-                {categories.map((c) => (
-                  <button key={c} className="nx-chip" data-active={category === c} onClick={() => setCategory(c)}>
-                    {c}
-                  </button>
-                ))}
-              </div>
-
-              {filteredProducts.length === 0 ? (
-                <div className="nx-card p-12 text-center">
-                  <Package className="w-8 h-8 mx-auto mb-3" style={{ color: 'var(--ink-3)' }} />
-                  <p className="font-bold">
-                    {products.length === 0 ? 'This branch has no products yet' : 'Nothing matches your search'}
-                  </p>
-                  <p className="text-sm mt-1" style={{ color: 'var(--ink-2)' }}>
-                    {products.length === 0
-                      ? isAdmin
-                        ? 'Open Inventory to add your first item.'
-                        : 'Ask the owner to add stock to this branch.'
-                      : 'Check the spelling or clear the category filter.'}
-                  </p>
+                <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-3 px-3 sm:mx-0 sm:px-0 pb-1">
+                  {categories.map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => setCategory(c)}
+                      className={`shrink-0 px-4 min-h-10 rounded-full text-sm font-semibold border transition ${
+                        category === c
+                          ? 'bg-emerald-500 border-emerald-500 text-slate-950'
+                          : 'bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
                 </div>
-              ) : (
-                <div className="grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-3">
-                  {filteredProducts.map((product) => {
-                    const state = stockState(product);
-                    return (
-                      <button
-                        key={product.id}
-                        disabled={state === 'out'}
-                        onClick={() => addToCart(product)}
-                        className="nx-tile"
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2 mb-2">
-                            <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
-                              {product.category}
-                            </span>
-                            <span
-                              className={`nx-pill ${
-                                state === 'out' ? 'nx-pill-danger' : state === 'low' ? 'nx-pill-warn' : 'nx-pill-ok'
-                              }`}
-                            >
-                              {state === 'out' ? 'Sold out' : `${product.stock_qty} left`}
-                            </span>
-                          </div>
-                          <h3 className="font-bold text-[15px] leading-snug line-clamp-2">{product.name}</h3>
-                        </div>
-                        <div className="flex items-end justify-between">
-                          <span className="text-lg font-extrabold" style={{ color: 'var(--forest)' }}>
-                            {formatGHS(product.price)}
-                          </span>
-                          <span className="nx-mono text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                            {product.sku}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
 
-            {/* Ticket */}
-            <div
-              className="nx-card flex flex-col xl:sticky xl:top-0 overflow-hidden"
-              style={{ maxHeight: 'calc(100vh - 3rem)', boxShadow: '0 18px 40px -24px rgba(13,59,46,.45)' }}
-            >
-              <div className="px-5 pt-5 pb-4 flex items-center justify-between">
-                <div>
-                  <h3 className="font-extrabold text-lg leading-tight">Current sale</h3>
-                  <p className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
-                    {cartCount === 0 ? 'No items yet' : `${cartCount} item${cartCount === 1 ? '' : 's'}`}
-                  </p>
-                </div>
-                {cart.length > 0 && (
-                  <button
-                    onClick={() => {
-                      setCart([]);
-                      setTendered('');
-                    }}
-                    className="nx-btn nx-btn-ghost nx-btn-sm"
-                    style={{ color: 'var(--danger)' }}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" /> Clear
-                  </button>
-                )}
-              </div>
-
-              <div className="nx-dash" />
-
-              <div className="flex-1 overflow-y-auto nx-scroll min-h-[140px]">
-                {cart.length === 0 ? (
-                  <div className="px-5 py-12 text-center text-sm" style={{ color: 'var(--ink-3)' }}>
-                    Tap an item or scan a barcode to add it here.
+                {filteredProducts.length === 0 ? (
+                  <div className={`${card} p-10 sm:p-12 text-center`}>
+                    <Package className="w-8 h-8 mx-auto mb-3 text-slate-600" />
+                    <p className="font-semibold text-white">
+                      {products.length === 0 ? 'This branch has no products yet' : 'Nothing matches your search'}
+                    </p>
+                    <p className="text-sm text-slate-400 mt-1">
+                      {products.length === 0
+                        ? isAdmin
+                          ? 'Open Inventory Catalog to add your first item.'
+                          : 'Ask the owner to add stock to this branch.'
+                        : 'Check the spelling or choose another category.'}
+                    </p>
                   </div>
                 ) : (
-                  cart.map(({ product, quantity }) => (
-                    <div
-                      key={product.id}
-                      className="px-5 py-3 flex items-center gap-3"
-                      style={{ borderBottom: '1px solid #EEF2EF' }}
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="text-sm font-bold truncate">{product.name}</div>
-                        <div className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                          {formatGHS(product.price)} each
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-1">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-2.5 sm:gap-3.5">
+                    {filteredProducts.map((product) => {
+                      const state = stockState(product);
+                      return (
                         <button
-                          aria-label={`Remove one ${product.name}`}
-                          onClick={() => updateCartQty(product.id, -1)}
-                          className="nx-btn nx-btn-ghost"
-                          style={{ width: 32, height: 32, padding: 0 }}
+                          key={product.id}
+                          disabled={state === 'out'}
+                          onClick={() => addToCart(product)}
+                          className={`text-left p-3 sm:p-4 min-h-32 rounded-2xl border transition flex flex-col justify-between gap-3 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-emerald-300 ${
+                            state === 'out'
+                              ? 'bg-slate-900/30 border-slate-800/50 opacity-50 cursor-not-allowed'
+                              : 'bg-slate-900 border-slate-800 hover:border-emerald-500/50'
+                          }`}
                         >
-                          <Minus className="w-4 h-4" />
+                          <div className="min-w-0">
+                            <div className="flex items-start justify-between gap-2 mb-2">
+                              <span className="text-[11px] font-medium text-slate-500 truncate">{product.category}</span>
+                              <Pill tone={state === 'out' ? 'danger' : state === 'low' ? 'warn' : 'ok'}>
+                                {state === 'out' ? 'Sold out' : `${product.stock_qty} left`}
+                              </Pill>
+                            </div>
+                            <h3 className="font-semibold text-white text-sm leading-snug line-clamp-2">{product.name}</h3>
+                          </div>
+                          <div className="flex items-end justify-between gap-2">
+                            <span className="font-extrabold text-emerald-400 text-base">{formatGHS(product.price)}</span>
+                            <span className="font-mono text-[10px] text-slate-500 truncate max-w-[40%]">{product.sku}</span>
+                          </div>
                         </button>
-                        <span className="w-7 text-center text-sm font-extrabold">{quantity}</span>
-                        <button
-                          aria-label={`Add one ${product.name}`}
-                          onClick={() => updateCartQty(product.id, 1)}
-                          className="nx-btn nx-btn-ghost"
-                          style={{ width: 32, height: 32, padding: 0 }}
-                        >
-                          <Plus className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="w-24 text-right text-sm font-extrabold">
-                        {formatGHS(Number(product.price) * quantity)}
-                      </div>
-                      <button
-                        aria-label={`Remove ${product.name} from sale`}
-                        onClick={() => updateCartQty(product.id, -quantity)}
-                        className="p-1 cursor-pointer"
-                        style={{ color: 'var(--ink-3)' }}
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))
+                      );
+                    })}
+                  </div>
                 )}
               </div>
 
-              <div className="nx-ticket-foot p-5 space-y-4">
-                <div className="grid grid-cols-3 gap-2">
-                  {PAYMENT_METHODS.map(({ id, icon: Icon }) => {
-                    const active = paymentMethod === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => setPaymentMethod(id)}
-                        className="flex flex-col items-center gap-1 py-2.5 rounded-xl text-xs font-bold cursor-pointer transition"
-                        style={
-                          active
-                            ? { background: 'var(--brass-2)', color: '#2A1E08' }
-                            : { background: 'rgba(255,255,255,.08)', color: '#C9DCD2', border: '1px solid rgba(255,255,255,.12)' }
-                        }
-                      >
-                        <Icon className="w-[18px] h-[18px]" />
-                        {id}
-                      </button>
-                    );
-                  })}
-                </div>
+              {/* Desktop / large-tablet order panel */}
+              <div className="hidden lg:block lg:sticky lg:top-0">{renderCart(false)}</div>
+            </div>
+          )}
 
-                {paymentMethod === 'Cash' && cart.length > 0 && (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        inputMode="decimal"
-                        placeholder="Cash received"
-                        value={tendered}
-                        onChange={(e) => setTendered(e.target.value)}
-                        className="nx-input"
-                        aria-label="Cash received"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setTendered(cartTotal.toFixed(2))}
-                        className="nx-btn nx-btn-sm shrink-0"
-                        style={{ background: 'rgba(255,255,255,.1)', color: '#fff', border: '1px solid rgba(255,255,255,.16)' }}
-                      >
-                        Exact
-                      </button>
+          {/* ===== Z-REPORT ===== */}
+          {activeTab === 'zreport' && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle title="Shift closing (Z-Report)" sub="End-of-day takings by payment method for the selected branch">
+                <button
+                  onClick={() => selectedShopId && loadZReport(selectedShopId)}
+                  disabled={zLoading || !selectedShopId}
+                  className={btnGhost}
+                >
+                  <RefreshCw className={`w-4 h-4 ${zLoading ? 'animate-spin' : ''}`} /> Refresh
+                </button>
+                <button onClick={() => window.print()} disabled={!zReport} className={btnPrimary}>
+                  <Printer className="w-4 h-4" /> Print shift report
+                </button>
+              </PageTitle>
+
+              {!zReport ? (
+                <div className={`${card} p-10 text-center text-sm text-slate-400`}>
+                  {zLoading
+                    ? 'Loading today’s report…'
+                    : selectedShopId
+                    ? 'The report could not be loaded. Press Refresh to try again.'
+                    : 'Select a branch to see its shift report.'}
+                </div>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <Stat label="Branch" value={zReport.shop_name} />
+                    <Stat label="Report date" value={formatDate(zReport.report_date)} tone="info" />
+                    <Stat label="Total orders" value={zReport.total_orders} />
+                    <Stat label="Grand revenue" value={formatGHS(zReport.total_revenue)} tone="ok" />
+                  </div>
+
+                  {cashRow && (
+                    <div className="px-4 py-3.5 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2.5 text-emerald-200 text-sm font-semibold">
+                        <Banknote className="w-5 h-5" /> Cash expected in the drawer
+                      </div>
+                      <div className="text-xl font-extrabold text-emerald-300">{formatGHS(cashRow.total_amount)}</div>
                     </div>
-                    <div className="flex gap-1.5 flex-wrap">
-                      {quickCash.map((n) => (
-                        <button
-                          key={n}
-                          type="button"
-                          onClick={() => setTendered(String(n))}
-                          className="nx-btn nx-btn-sm"
-                          style={{ background: 'rgba(255,255,255,.08)', color: '#E4EEE8', border: '1px solid rgba(255,255,255,.12)' }}
-                        >
-                          {n}
-                        </button>
-                      ))}
-                    </div>
-                    {changeDue !== null && (
-                      <div
-                        className="flex items-center justify-between text-sm font-bold px-3 py-2 rounded-lg"
-                        style={
-                          shortfall
-                            ? { background: 'rgba(163,58,50,.35)', color: '#FFD9D5' }
-                            : { background: 'rgba(255,255,255,.1)', color: '#F6E6C3' }
-                        }
-                      >
-                        <span>{shortfall ? 'Still to pay' : 'Change due'}</span>
-                        <span>{formatGHS(Math.abs(changeDue))}</span>
+                  )}
+
+                  <div>
+                    <h3 className="font-bold text-white mb-3">Breakdown by payment method</h3>
+                    {zRows.length === 0 ? (
+                      <div className={`${card} p-8 text-center text-sm text-slate-400`}>
+                        No sales recorded yet for this date.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+                        {zRows.map((row) => {
+                          const pct = zRevenue ? (Number(row.total_amount) / zRevenue) * 100 : 0;
+                          return (
+                            <div key={row.payment_method} className={`${card} p-4 sm:p-5`}>
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-white">{row.payment_method}</span>
+                                <Pill tone="info">
+                                  {row.order_count} order{row.order_count === 1 ? '' : 's'}
+                                </Pill>
+                              </div>
+                              <div className="text-2xl font-extrabold text-white mt-2">{formatGHS(row.total_amount)}</div>
+                              <div className="h-1.5 rounded-full bg-slate-800 mt-3">
+                                <div className="h-1.5 rounded-full bg-indigo-400" style={{ width: `${Math.min(100, pct)}%` }} />
+                              </div>
+                              <div className="text-xs text-slate-500 mt-1.5">{pct.toFixed(0)}% of revenue</div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
-                )}
 
-                <div className="flex items-end justify-between">
-                  <span className="text-sm font-semibold" style={{ color: '#A9C2B6' }}>Total</span>
-                  <span className="text-4xl font-extrabold tracking-tight" style={{ color: '#F6E6C3' }}>
-                    {formatGHS(cartTotal)}
-                  </span>
-                </div>
+                  {/* Printable 80mm shift report (hidden on screen, shown only when printing) */}
+                  <div id="printable-zreport" className="hidden">
+                    <div style={{ textAlign: 'center', borderBottom: '1px dashed #000', paddingBottom: 8 }}>
+                      <div style={{ fontWeight: 700, fontSize: 13, textTransform: 'uppercase' }}>{zReport.shop_name}</div>
+                      <div>SHIFT CLOSING REPORT</div>
+                      <div>{formatDate(zReport.report_date)}</div>
+                      <div>Printed {new Date().toLocaleString()}</div>
+                      <div>By {currentUser.full_name}</div>
+                    </div>
+                    <div style={{ padding: '8px 0', borderBottom: '1px dashed #000' }}>
+                      {zRows.map((row) => (
+                        <div key={row.payment_method} style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                          <span>
+                            {row.payment_method} ({row.order_count})
+                          </span>
+                          <span>{formatGHS(row.total_amount)}</span>
+                        </div>
+                      ))}
+                    </div>
+                    <div style={{ padding: '8px 0' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                        <span>Total orders</span>
+                        <span>{zReport.total_orders}</span>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 700, fontSize: 13 }}>
+                        <span>GRAND TOTAL</span>
+                        <span>{formatGHS(zReport.total_revenue)}</span>
+                      </div>
+                    </div>
+                    <div style={{ marginTop: 20, borderTop: '1px solid #000', paddingTop: 4 }}>Cashier signature</div>
+                    <div style={{ marginTop: 20, borderTop: '1px solid #000', paddingTop: 4 }}>Manager signature</div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
 
-                <button
-                  disabled={cart.length === 0 || checkoutLoading || shortfall}
-                  onClick={handleCheckout}
-                  className="nx-btn nx-btn-brass w-full py-3.5 text-base"
-                >
-                  {checkoutLoading ? 'Processing…' : `Charge ${formatGHS(cartTotal)}`}
-                  <span className="nx-kbd" style={{ background: 'rgba(42,30,8,.15)' }}>F9</span>
-                </button>
+          {/* ===== ANALYTICS ===== */}
+          {activeTab === 'analytics' && isAdmin && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle title="Analytics & KPIs" sub={`Live figures for ${activeShop?.name || 'this branch'}`} />
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <Stat label="Today's revenue" value={formatGHS(analytics.today_revenue)} tone="ok" />
+                <Stat label="Completed orders" value={analytics.total_orders} />
+                <Stat
+                  label="Low-stock items"
+                  value={analytics.low_stock_count}
+                  tone={analytics.low_stock_count > 0 ? 'warn' : 'ink'}
+                  hint={analytics.low_stock_count > 0 ? 'Restock from Inventory' : 'All above minimum'}
+                />
+                <Stat label="Stock value at retail" value={formatGHS(stockValue)} tone="info" />
               </div>
-            </div>
-          </div>
-        )}
 
-        {/* ============ ANALYTICS ============ */}
-        {activeTab === 'analytics' && isAdmin && (
-          <div className="space-y-6">
-            <PageHead title="Analytics" sub={`Live figures for ${activeShop?.name || 'this branch'}`} />
-
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              <Stat label="Today's revenue" value={formatGHS(analytics.today_revenue)} tone="ok" />
-              <Stat label="Completed orders" value={analytics.total_orders} />
-              <Stat
-                label="Low-stock items"
-                value={analytics.low_stock_count}
-                tone={analytics.low_stock_count > 0 ? 'warn' : 'ink'}
-                hint={analytics.low_stock_count > 0 ? 'Restock from Inventory' : 'All items above minimum'}
-              />
-              <Stat label="Stock value at retail" value={formatGHS(stockValue)} tone="brass" />
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="nx-card p-5">
-                <h3 className="font-extrabold mb-4">Best sellers</h3>
-                {topItems.length === 0 ? (
-                  <p className="text-sm" style={{ color: 'var(--ink-3)' }}>
-                    Sales will rank here after your first transactions.
-                  </p>
-                ) : (
-                  <div className="space-y-3">
-                    {topItems.map((item) => (
-                      <div key={item.name} className="flex items-center gap-3">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex justify-between text-sm">
-                            <span className="font-bold truncate">{item.name}</span>
-                            <span style={{ color: 'var(--ink-2)' }}>{item.qty} sold</span>
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className={`${card} p-4 sm:p-5`}>
+                  <h3 className="font-bold text-white mb-4">Best sellers</h3>
+                  {topItems.length === 0 ? (
+                    <p className="text-sm text-slate-500">Items will rank here after your first sales.</p>
+                  ) : (
+                    <div className="space-y-3.5">
+                      {topItems.map((item) => (
+                        <div key={item.name}>
+                          <div className="flex justify-between gap-3 text-sm">
+                            <span className="font-semibold text-white truncate">{item.name}</span>
+                            <span className="text-slate-400 shrink-0">
+                              {item.qty} sold · {formatGHS(item.revenue)}
+                            </span>
                           </div>
-                          <div className="h-2 rounded-full mt-1.5" style={{ background: '#E9EEEB' }}>
+                          <div className="h-2 rounded-full bg-slate-800 mt-1.5">
                             <div
-                              className="h-2 rounded-full"
-                              style={{ width: `${(item.qty / topItems[0].qty) * 100}%`, background: 'var(--forest-3)' }}
+                              className="h-2 rounded-full bg-emerald-500"
+                              style={{ width: `${(item.qty / topItems[0].qty) * 100}%` }}
                             />
                           </div>
                         </div>
-                        <span className="text-sm font-bold w-28 text-right">{formatGHS(item.revenue)}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
 
-              <div className="nx-card p-5">
-                <h3 className="font-extrabold mb-4">How customers pay</h3>
-                {paymentSplit.length === 0 ? (
-                  <p className="text-sm" style={{ color: 'var(--ink-3)' }}>
-                    Payment methods will appear here after your first sale.
-                  </p>
-                ) : (
-                  <div className="space-y-4">
-                    {paymentSplit.map((row) => (
-                      <div key={row.method}>
-                        <div className="flex justify-between text-sm mb-1.5">
-                          <span className="font-bold">{row.method}</span>
-                          <span style={{ color: 'var(--ink-2)' }}>
-                            {formatGHS(row.amount)} · {row.pct.toFixed(0)}%
-                          </span>
+                <div className={`${card} p-4 sm:p-5`}>
+                  <h3 className="font-bold text-white mb-4">How customers pay</h3>
+                  {paymentSplit.length === 0 ? (
+                    <p className="text-sm text-slate-500">Payment methods will appear after your first sale.</p>
+                  ) : (
+                    <div className="space-y-3.5">
+                      {paymentSplit.map((row) => (
+                        <div key={row.method}>
+                          <div className="flex justify-between gap-3 text-sm">
+                            <span className="font-semibold text-white">{row.method}</span>
+                            <span className="text-slate-400">
+                              {formatGHS(row.amount)} · {row.pct.toFixed(0)}%
+                            </span>
+                          </div>
+                          <div className="h-2 rounded-full bg-slate-800 mt-1.5">
+                            <div className="h-2 rounded-full bg-indigo-400" style={{ width: `${row.pct}%` }} />
+                          </div>
                         </div>
-                        <div className="h-2 rounded-full" style={{ background: '#E9EEEB' }}>
-                          <div className="h-2 rounded-full" style={{ width: `${row.pct}%`, background: 'var(--brass)' }} />
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* ============ INVENTORY ============ */}
-        {activeTab === 'inventory' && isAdmin && (
-          <div className="space-y-6">
-            <PageHead title="Inventory" sub={`Add items and restock for ${activeShop?.name || 'this branch'}`} />
+          {/* ===== INVENTORY ===== */}
+          {activeTab === 'inventory' && isAdmin && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle
+                title="Inventory Catalog"
+                sub={`Add new stock or restock items for ${activeShop?.name || 'this branch'}`}
+              >
+                {lowStockCount > 0 && (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-400/20 text-amber-300 border border-amber-400/40">
+                    <AlertTriangle className="w-3.5 h-3.5" /> {lowStockCount} low or sold out
+                  </span>
+                )}
+              </PageTitle>
 
-            <form onSubmit={handleCreateProduct} className="nx-card p-5 grid grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-              <Field label="Barcode / SKU" className="lg:col-span-2">
+              <form onSubmit={handleCreateProduct} className={`${card} p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end`}>
+                <Field label="Barcode / SKU" className="lg:col-span-2">
+                  <input
+                    type="text"
+                    required
+                    value={newProduct.sku}
+                    onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
+                    className={`${inputCls} font-mono`}
+                  />
+                </Field>
+                <Field label="Product name" className="sm:col-span-2 lg:col-span-3">
+                  <input
+                    type="text"
+                    required
+                    value={newProduct.name}
+                    onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Category" className="lg:col-span-2">
+                  <input
+                    type="text"
+                    value={newProduct.category}
+                    onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Price (GH₵)" className="lg:col-span-1">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    required
+                    value={newProduct.price}
+                    onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Opening qty" className="lg:col-span-1">
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    required
+                    value={newProduct.stock_qty}
+                    onChange={(e) => setNewProduct({ ...newProduct, stock_qty: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Alert at" className="lg:col-span-1">
+                  <input
+                    type="number"
+                    min="0"
+                    inputMode="numeric"
+                    value={newProduct.min_stock}
+                    onChange={(e) => setNewProduct({ ...newProduct, min_stock: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <button type="submit" className={`${btnPrimary} sm:col-span-2 lg:col-span-2`}>
+                  <Plus className="w-4 h-4" /> Add item
+                </button>
+              </form>
+
+              <div className="relative max-w-md">
+                <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 <input
                   type="text"
-                  required
-                  value={newProduct.sku}
-                  onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })}
-                  className="nx-input nx-mono"
+                  placeholder="Search by name or SKU"
+                  value={inventoryQuery}
+                  onChange={(e) => setInventoryQuery(e.target.value)}
+                  className={`${inputCls} pl-10`}
                 />
-              </Field>
-              <Field label="Product name" className="col-span-2 lg:col-span-3">
-                <input
-                  type="text"
-                  required
-                  value={newProduct.name}
-                  onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Category" className="lg:col-span-2">
-                <input
-                  type="text"
-                  value={newProduct.category}
-                  onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Price (GH₵)" className="lg:col-span-1">
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  required
-                  value={newProduct.price}
-                  onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Opening qty" className="lg:col-span-1">
-                <input
-                  type="number"
-                  min="0"
-                  required
-                  value={newProduct.stock_qty}
-                  onChange={(e) => setNewProduct({ ...newProduct, stock_qty: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Alert at" className="lg:col-span-1">
-                <input
-                  type="number"
-                  min="0"
-                  value={newProduct.min_stock}
-                  onChange={(e) => setNewProduct({ ...newProduct, min_stock: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <button type="submit" className="nx-btn nx-btn-primary col-span-2 lg:col-span-2">
-                <Plus className="w-4 h-4" /> Add item
-              </button>
-            </form>
+              </div>
 
-            <div className="relative max-w-sm">
-              <Search className="w-4 h-4 absolute left-3.5 top-3" style={{ color: 'var(--ink-3)' }} />
-              <input
-                type="text"
-                placeholder="Search by name or SKU"
-                value={inventoryQuery}
-                onChange={(e) => setInventoryQuery(e.target.value)}
-                className="nx-input pl-10"
-              />
-            </div>
-
-            <div className="nx-card overflow-hidden">
-              <table className="nx-table">
-                <thead>
+              <TableWrap minWidth="min-w-[760px]">
+                <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
-                    <th>SKU</th>
-                    <th>Product</th>
-                    <th>Category</th>
-                    <th>Price</th>
-                    <th>In stock</th>
-                    <th>Status</th>
-                    <th className="text-right">Action</th>
+                    <th className={thCls}>SKU</th>
+                    <th className={thCls}>Product</th>
+                    <th className={thCls}>Category</th>
+                    <th className={thCls}>Price</th>
+                    <th className={thCls}>In stock</th>
+                    <th className={thCls}>Status</th>
+                    <th className={`${thCls} text-right`}>Action</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-800">
                   {inventoryRows.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="text-center" style={{ color: 'var(--ink-3)' }}>
+                      <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
                         No items found. Add one using the form above.
                       </td>
                     </tr>
@@ -1351,20 +1484,20 @@ export default function App() {
                     const state = stockState(p);
                     return (
                       <tr key={p.id}>
-                        <td className="nx-mono text-xs" style={{ color: 'var(--ink-2)' }}>{p.sku}</td>
-                        <td className="font-bold">{p.name}</td>
-                        <td style={{ color: 'var(--ink-2)' }}>{p.category}</td>
-                        <td className="font-bold" style={{ color: 'var(--forest)' }}>{formatGHS(p.price)}</td>
-                        <td className="font-bold">{p.stock_qty}</td>
-                        <td>
-                          <span className={`nx-pill ${state === 'out' ? 'nx-pill-danger' : state === 'low' ? 'nx-pill-warn' : 'nx-pill-ok'}`}>
-                            {state === 'out' ? 'Sold out' : state === 'low' ? 'Low' : 'In stock'}
-                          </span>
+                        <td className={`${tdCls} font-mono text-xs text-slate-300`}>{p.sku}</td>
+                        <td className={`${tdCls} font-semibold text-white`}>{p.name}</td>
+                        <td className={`${tdCls} text-slate-400`}>{p.category}</td>
+                        <td className={`${tdCls} font-semibold text-emerald-400`}>{formatGHS(p.price)}</td>
+                        <td className={`${tdCls} font-semibold`}>{p.stock_qty}</td>
+                        <td className={tdCls}>
+                          <Pill tone={state === 'out' ? 'danger' : state === 'low' ? 'warn' : 'ok'}>
+                            {state === 'out' ? 'Sold out' : state === 'low' ? 'Low stock' : 'In stock'}
+                          </Pill>
                         </td>
-                        <td className="text-right">
+                        <td className={`${tdCls} text-right`}>
                           <button
                             onClick={() => setRestockModal({ product: p, add_qty: 10, new_price: '' })}
-                            className="nx-btn nx-btn-ghost nx-btn-sm"
+                            className={`${btnGhost} text-emerald-300`}
                           >
                             <RefreshCw className="w-3.5 h-3.5" /> Restock / price
                           </button>
@@ -1373,216 +1506,212 @@ export default function App() {
                     );
                   })}
                 </tbody>
-              </table>
+              </TableWrap>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* ============ SALES LEDGER ============ */}
-        {activeTab === 'sales' && (
-          <div className="space-y-6">
-            <PageHead title="Sales ledger" sub={`Completed receipts for ${activeShop?.name || 'this branch'}`} />
+          {/* ===== SALES LEDGER ===== */}
+          {activeTab === 'sales' && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle title="Sales Ledger" sub={`Completed receipts for ${activeShop?.name || 'this branch'}`} />
 
-            <div className="nx-card overflow-hidden">
-              <table className="nx-table">
-                <thead>
+              <TableWrap minWidth="min-w-[680px]">
+                <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
-                    <th>Receipt</th>
-                    <th>Date & time</th>
-                    <th>Payment</th>
-                    <th>Items</th>
-                    <th>Total</th>
-                    <th className="text-right">Receipt</th>
+                    <th className={thCls}>Receipt #</th>
+                    <th className={thCls}>Date & time</th>
+                    <th className={thCls}>Payment</th>
+                    <th className={thCls}>Items</th>
+                    <th className={thCls}>Total</th>
+                    <th className={`${thCls} text-right`}>Receipt</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-800">
                   {sales.length === 0 && (
                     <tr>
-                      <td colSpan={6} className="text-center" style={{ color: 'var(--ink-3)' }}>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
                         No sales yet. Completed sales will be listed here.
                       </td>
                     </tr>
                   )}
                   {sales.map((s) => (
                     <tr key={s.id}>
-                      <td className="nx-mono text-xs font-semibold" style={{ color: 'var(--forest-3)' }}>
-                        {s.receipt_number}
+                      <td className={`${tdCls} font-mono text-xs text-emerald-400`}>{s.receipt_number}</td>
+                      <td className={`${tdCls} text-xs text-slate-400`}>{new Date(s.created_at).toLocaleString()}</td>
+                      <td className={tdCls}>
+                        <Pill tone="info">{s.payment_method}</Pill>
                       </td>
-                      <td style={{ color: 'var(--ink-2)' }}>{new Date(s.created_at).toLocaleString()}</td>
-                      <td>
-                        <span className="nx-pill nx-pill-brass">{s.payment_method}</span>
-                      </td>
-                      <td style={{ color: 'var(--ink-2)' }}>{s.items.length} item(s)</td>
-                      <td className="font-extrabold">{formatGHS(s.total_amount)}</td>
-                      <td className="text-right">
+                      <td className={`${tdCls} text-slate-300`}>{s.items.length} item(s)</td>
+                      <td className={`${tdCls} font-bold text-white`}>{formatGHS(s.total_amount)}</td>
+                      <td className={`${tdCls} text-right`}>
                         <button
                           onClick={() => {
                             setReceiptMeta(null);
                             setReceiptModalSale(s);
                           }}
-                          className="nx-btn nx-btn-ghost nx-btn-sm"
+                          className={btnGhost}
                         >
-                          <Printer className="w-3.5 h-3.5" /> View
+                          <Printer className="w-3.5 h-3.5" /> Receipt
                         </button>
                       </td>
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </TableWrap>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* ============ BRANCHES ============ */}
-        {activeTab === 'shops' && isAdmin && (
-          <div className="space-y-6">
-            <PageHead title="Branches" sub="Create and manage your retail locations" />
+          {/* ===== BRANCH STORES ===== */}
+          {activeTab === 'shops' && isAdmin && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle title="Branch Stores" sub="Create and manage separate retail locations" />
 
-            <form onSubmit={handleCreateShop} className="nx-card p-5 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
-              <Field label="Branch name">
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Sunyani Main"
-                  value={newShop.name}
-                  onChange={(e) => setNewShop({ ...newShop, name: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Location / address">
-                <input
-                  type="text"
-                  required
-                  value={newShop.location}
-                  onChange={(e) => setNewShop({ ...newShop, location: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <button type="submit" className="nx-btn nx-btn-primary">
-                <Plus className="w-4 h-4" /> Create branch
-              </button>
-            </form>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {shops.map((shop) => (
-                <button
-                  key={shop.id}
-                  onClick={() => {
-                    setSelectedShopId(shop.id);
-                    setCart([]);
-                    setActiveTab('pos');
-                  }}
-                  className="nx-card p-5 text-left cursor-pointer transition hover:shadow-md"
-                  style={shop.id === selectedShopId ? { borderColor: 'var(--brass)', boxShadow: '0 0 0 1px var(--brass)' } : undefined}
-                >
-                  <div className="flex items-center justify-between mb-1.5">
-                    <span className="font-extrabold">{shop.name}</span>
-                    <span className={`nx-pill ${shop.status === 'Active' ? 'nx-pill-ok' : 'nx-pill-warn'}`}>{shop.status}</span>
-                  </div>
-                  <p className="text-sm" style={{ color: 'var(--ink-2)' }}>{shop.location}</p>
+              <form onSubmit={handleCreateShop} className={`${card} p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end`}>
+                <Field label="Branch name">
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Sunyani Main"
+                    value={newShop.name}
+                    onChange={(e) => setNewShop({ ...newShop, name: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Location / address">
+                  <input
+                    type="text"
+                    required
+                    value={newShop.location}
+                    onChange={(e) => setNewShop({ ...newShop, location: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <button type="submit" className={btnPrimary}>
+                  <Plus className="w-4 h-4" /> Create branch
                 </button>
-              ))}
+              </form>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+                {shops.map((shop) => (
+                  <button
+                    key={shop.id}
+                    onClick={() => {
+                      setSelectedShopId(shop.id);
+                      setCart([]);
+                      goTo('pos');
+                    }}
+                    className={`${card} p-4 sm:p-5 text-left transition hover:border-emerald-500/50 ${
+                      shop.id === selectedShopId ? 'border-emerald-500/60' : ''
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="font-bold text-white truncate">{shop.name}</span>
+                      <Pill tone={shop.status === 'Active' ? 'ok' : 'warn'}>{shop.status}</Pill>
+                    </div>
+                    <p className="text-sm text-slate-400">{shop.location}</p>
+                    {shop.id === selectedShopId && <p className="text-xs text-emerald-400 mt-2">Currently selected</p>}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-        )}
+          )}
 
-        {/* ============ STAFF ============ */}
-        {activeTab === 'staff' && isAdmin && (
-          <div className="space-y-6">
-            <PageHead title="Staff & roles" sub="Cashiers can only sell and view receipts in the branch you assign" />
+          {/* ===== STAFF & ROLES ===== */}
+          {activeTab === 'staff' && isAdmin && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle title="Staff & Roles" sub="Cashiers can only sell and view receipts in the branch you assign" />
 
-            <form onSubmit={handleCreateStaff} className="nx-card p-5 grid grid-cols-2 lg:grid-cols-12 gap-3 items-end">
-              <Field label="Full name" className="lg:col-span-3">
-                <input
-                  type="text"
-                  required
-                  value={newStaff.full_name}
-                  onChange={(e) => setNewStaff({ ...newStaff, full_name: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Username" className="lg:col-span-2">
-                <input
-                  type="text"
-                  required
-                  value={newStaff.username}
-                  onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Password" className="lg:col-span-2">
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  placeholder="Min. 6 characters"
-                  value={newStaff.password}
-                  onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
-                  className="nx-input"
-                />
-              </Field>
-              <Field label="Role" className="lg:col-span-1">
-                <select
-                  value={newStaff.role}
-                  onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
-                  className="nx-input"
-                >
-                  <option value="cashier">Cashier</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </Field>
-              <Field label="Branch" className="lg:col-span-2">
-                <select
-                  disabled={newStaff.role === 'admin'}
-                  required={newStaff.role === 'cashier'}
-                  value={newStaff.shop_id}
-                  onChange={(e) => setNewStaff({ ...newStaff, shop_id: e.target.value })}
-                  className="nx-input"
-                >
-                  <option value="">{newStaff.role === 'admin' ? 'All branches' : 'Choose branch'}</option>
-                  {shops.map((s) => (
-                    <option key={s.id} value={s.id}>{s.name}</option>
-                  ))}
-                </select>
-              </Field>
-              <button type="submit" className="nx-btn nx-btn-primary col-span-2 lg:col-span-2">
-                <Plus className="w-4 h-4" /> Add staff
-              </button>
-            </form>
+              <form onSubmit={handleCreateStaff} className={`${card} p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end`}>
+                <Field label="Full name" className="lg:col-span-3">
+                  <input
+                    type="text"
+                    required
+                    value={newStaff.full_name}
+                    onChange={(e) => setNewStaff({ ...newStaff, full_name: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Username" className="lg:col-span-2">
+                  <input
+                    type="text"
+                    required
+                    autoCapitalize="none"
+                    value={newStaff.username}
+                    onChange={(e) => setNewStaff({ ...newStaff, username: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Password" className="lg:col-span-2">
+                  <input
+                    type="password"
+                    required
+                    minLength={6}
+                    autoComplete="new-password"
+                    placeholder="Min. 6 characters"
+                    value={newStaff.password}
+                    onChange={(e) => setNewStaff({ ...newStaff, password: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Role" className="lg:col-span-2">
+                  <select
+                    value={newStaff.role}
+                    onChange={(e) => setNewStaff({ ...newStaff, role: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="cashier">Cashier</option>
+                    <option value="admin">Admin</option>
+                  </select>
+                </Field>
+                <Field label="Branch" className="lg:col-span-3">
+                  <select
+                    disabled={newStaff.role === 'admin'}
+                    required={newStaff.role === 'cashier'}
+                    value={newStaff.shop_id}
+                    onChange={(e) => setNewStaff({ ...newStaff, shop_id: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="">{newStaff.role === 'admin' ? 'All branches' : 'Assign branch…'}</option>
+                    {shops.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <button type="submit" className={`${btnPrimary} sm:col-span-2 lg:col-span-12`}>
+                  <Plus className="w-4 h-4" /> Add staff account
+                </button>
+              </form>
 
-            <div className="nx-card overflow-hidden">
-              <table className="nx-table">
-                <thead>
+              <TableWrap minWidth="min-w-[720px]">
+                <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
-                    <th>Name</th>
-                    <th>Username</th>
-                    <th>Role</th>
-                    <th>Branch</th>
-                    <th>Status</th>
-                    <th className="text-right">Access</th>
+                    <th className={thCls}>Name</th>
+                    <th className={thCls}>Username</th>
+                    <th className={thCls}>Role</th>
+                    <th className={thCls}>Assigned shop</th>
+                    <th className={thCls}>Status</th>
+                    <th className={`${thCls} text-right`}>Access</th>
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-800">
                   {usersList.map((u) => (
                     <tr key={u.id}>
-                      <td className="font-bold">{u.full_name}</td>
-                      <td className="nx-mono text-xs">{u.username}</td>
-                      <td>
-                        <span className={`nx-pill ${u.role === 'admin' ? 'nx-pill-brass' : 'nx-pill-ok'}`}>
-                          {u.role === 'admin' ? 'Admin' : 'Cashier'}
-                        </span>
+                      <td className={`${tdCls} font-semibold text-white`}>{u.full_name}</td>
+                      <td className={`${tdCls} font-mono text-xs`}>{u.username}</td>
+                      <td className={tdCls}>
+                        <Pill tone={u.role === 'admin' ? 'info' : 'ok'}>{u.role === 'admin' ? 'Admin' : 'Cashier'}</Pill>
                       </td>
-                      <td style={{ color: 'var(--ink-2)' }}>
+                      <td className={`${tdCls} text-slate-400`}>
                         {u.shop_id ? shops.find((s) => s.id === u.shop_id)?.name || `Shop #${u.shop_id}` : 'All branches'}
                       </td>
-                      <td>
-                        <span className={`nx-pill ${u.is_active ? 'nx-pill-ok' : 'nx-pill-danger'}`}>
-                          {u.is_active ? 'Active' : 'Suspended'}
-                        </span>
+                      <td className={tdCls}>
+                        <Pill tone={u.is_active ? 'ok' : 'danger'}>{u.is_active ? 'Active' : 'Suspended'}</Pill>
                       </td>
-                      <td className="text-right">
+                      <td className={`${tdCls} text-right`}>
                         {u.id !== currentUser.id && (
-                          <button onClick={() => handleToggleStaff(u.id)} className="nx-btn nx-btn-ghost nx-btn-sm">
+                          <button onClick={() => handleToggleStaff(u.id)} className={btnGhost}>
                             {u.is_active ? 'Suspend' : 'Reactivate'}
                           </button>
                         )}
@@ -1590,19 +1719,56 @@ export default function App() {
                     </tr>
                   ))}
                 </tbody>
-              </table>
+              </TableWrap>
             </div>
-          </div>
-        )}
-      </main>
+          )}
+        </main>
+      </div>
 
-      {/* RESTOCK / REPRICE MODAL */}
+      {/* Mobile / tablet floating order bar */}
+      {activeTab === 'pos' && cartCount > 0 && !cartOpen && !receiptModalSale && (
+        <div className="lg:hidden fixed inset-x-0 bottom-0 z-30 px-3 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] bg-linear-to-t from-slate-950 via-slate-950/95 to-transparent">
+          <button
+            onClick={() => setCartOpen(true)}
+            className="w-full min-h-14 px-4 rounded-2xl bg-emerald-500 text-slate-950 shadow-xl shadow-emerald-950/50 flex items-center justify-between gap-3 active:scale-[0.99] transition"
+          >
+            <span className="flex items-center gap-3 font-bold">
+              <span className="relative">
+                <ShoppingCart className="w-6 h-6" />
+                <span className="absolute -top-2 -right-2 min-w-5 h-5 px-1 rounded-full bg-slate-950 text-emerald-300 text-[11px] font-bold flex items-center justify-center">
+                  {cartCount}
+                </span>
+              </span>
+              View order
+            </span>
+            <span className="flex items-center gap-2 text-lg font-extrabold">
+              {formatGHS(cartTotal)} <ChevronUp className="w-5 h-5" />
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile / tablet order drawer */}
+      {cartOpen && activeTab === 'pos' && (
+        <div className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end">
+          <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" onClick={() => setCartOpen(false)} aria-hidden="true" />
+          <div className="relative pb-[env(safe-area-inset-bottom)] bg-slate-900" role="dialog" aria-modal="true" aria-label="Current order">
+            {renderCart(true)}
+          </div>
+        </div>
+      )}
+
+      {/* Restock / reprice modal */}
       {restockModal && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-50" style={{ background: 'rgba(10,25,19,.62)' }}>
-          <div className="nx-card p-6 w-full max-w-md space-y-4" role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between">
-              <h3 className="font-extrabold text-lg">Restock {restockModal.product.name}</h3>
-              <button onClick={() => setRestockModal(null)} aria-label="Close" className="cursor-pointer" style={{ color: 'var(--ink-3)' }}>
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`${card} w-full sm:max-w-md p-5 sm:p-6 space-y-4 rounded-b-none sm:rounded-b-2xl max-h-[92dvh] overflow-y-auto pb-[calc(1.25rem+env(safe-area-inset-bottom))]`}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-bold text-white">Restock: {restockModal.product.name}</h3>
+              <button onClick={() => setRestockModal(null)} aria-label="Close" className="p-1 text-slate-400 hover:text-white">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -1611,94 +1777,110 @@ export default function App() {
                 <input
                   type="number"
                   min="0"
+                  inputMode="numeric"
                   required
                   value={restockModal.add_qty}
                   onChange={(e) => setRestockModal({ ...restockModal, add_qty: e.target.value })}
-                  className="nx-input"
+                  className={inputCls}
                 />
               </Field>
               <Field label={`New unit price (leave blank to keep ${formatGHS(restockModal.product.price)})`}>
                 <input
                   type="number"
                   step="0.01"
+                  inputMode="decimal"
                   placeholder="Keep current price"
                   value={restockModal.new_price}
                   onChange={(e) => setRestockModal({ ...restockModal, new_price: e.target.value })}
-                  className="nx-input"
+                  className={inputCls}
                 />
               </Field>
-              <button type="submit" className="nx-btn nx-btn-primary w-full py-3">Save changes</button>
+              <button type="submit" className={`${btnPrimary} w-full`}>
+                Save inventory update
+              </button>
             </form>
           </div>
         </div>
       )}
 
-      {/* 80MM THERMAL RECEIPT MODAL */}
+      {/* 80mm thermal receipt modal */}
       {receiptModalSale && (
-        <div className="fixed inset-0 flex items-center justify-center p-4 z-50" style={{ background: 'rgba(10,25,19,.7)' }}>
-          <div className="nx-card p-5 w-full max-w-sm space-y-4" role="dialog" aria-modal="true">
-            <div className="flex items-center justify-between">
-              <h3 className="font-extrabold text-lg">Receipt</h3>
-              <button onClick={closeReceipt} aria-label="Close" className="cursor-pointer" style={{ color: 'var(--ink-3)' }}>
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+        <div className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm overflow-y-auto">
+          <div className="min-h-full flex items-end sm:items-center justify-center p-0 sm:p-4">
             <div
-              id="thermal-receipt-area"
-              className="nx-mono p-5 text-xs space-y-3"
-              style={{ background: '#fff', color: '#111', border: '1px solid var(--line)', borderRadius: 10 }}
+              className={`${card} w-full sm:max-w-sm p-4 sm:p-5 space-y-4 rounded-b-none sm:rounded-b-2xl pb-[calc(1rem+env(safe-area-inset-bottom))]`}
+              role="dialog"
+              aria-modal="true"
+              aria-label="Customer receipt"
             >
-              <div className="text-center pb-3" style={{ borderBottom: '1px dashed #888' }}>
-                <div className="font-semibold text-sm uppercase">{activeShop?.name || 'NexusPOS Retail'}</div>
-                <div>{activeShop?.location}</div>
-                <div className="mt-2">Receipt {receiptModalSale.receipt_number}</div>
-                <div>{new Date(receiptModalSale.created_at).toLocaleString()}</div>
-                {receiptMeta?.cashier && <div>Served by {receiptMeta.cashier}</div>}
+              <div className="flex items-center justify-between">
+                <h3 className="font-bold text-white">Customer receipt</h3>
+                <button onClick={closeReceipt} aria-label="Close receipt" className="p-1 text-slate-400 hover:text-white">
+                  <X className="w-5 h-5" />
+                </button>
               </div>
 
-              <div className="space-y-1.5 pb-3" style={{ borderBottom: '1px dashed #888' }}>
-                {receiptModalSale.items.map((item) => (
-                  <div key={item.id} className="flex justify-between gap-3">
-                    <span>{item.quantity} × {item.product_name}</span>
-                    <span>{(Number(item.unit_price) * item.quantity).toFixed(2)}</span>
+              <div
+                id="printable-receipt"
+                className="bg-white text-slate-950 p-5 rounded-xl font-mono text-xs space-y-3 max-w-[22rem] mx-auto w-full"
+              >
+                <div className="text-center border-b border-dashed border-slate-400 pb-3">
+                  <div className="font-bold text-sm uppercase">{activeShop?.name || 'NexusPOS Retail'}</div>
+                  <div>{activeShop?.location}</div>
+                  <div className="mt-1.5">Receipt: {receiptModalSale.receipt_number}</div>
+                  <div>{new Date(receiptModalSale.created_at).toLocaleString()}</div>
+                  {receiptMeta?.cashier && <div>Served by {receiptMeta.cashier}</div>}
+                </div>
+
+                <div className="space-y-1.5 border-b border-dashed border-slate-400 pb-3">
+                  {receiptModalSale.items.map((item) => (
+                    <div key={item.id} className="flex justify-between gap-3">
+                      <span className="min-w-0 break-words">
+                        {item.quantity}x {item.product_name}
+                      </span>
+                      <span className="shrink-0">{(Number(item.unit_price) * item.quantity).toFixed(2)}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-1">
+                  <div className="flex justify-between font-bold text-sm">
+                    <span>TOTAL</span>
+                    <span>{formatGHS(receiptModalSale.total_amount)}</span>
                   </div>
-                ))}
-              </div>
-
-              <div className="space-y-1">
-                <div className="flex justify-between font-semibold text-sm">
-                  <span>TOTAL</span>
-                  <span>{formatGHS(receiptModalSale.total_amount)}</span>
+                  <div className="flex justify-between">
+                    <span>Paid by</span>
+                    <span>{receiptModalSale.payment_method}</span>
+                  </div>
+                  {receiptMeta?.tendered != null && (
+                    <>
+                      <div className="flex justify-between">
+                        <span>Cash received</span>
+                        <span>{formatGHS(receiptMeta.tendered)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>Change</span>
+                        <span>
+                          {formatGHS(Math.max(0, receiptMeta.tendered - Number(receiptModalSale.total_amount)))}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
-                <div className="flex justify-between">
-                  <span>Paid by</span>
-                  <span>{receiptModalSale.payment_method}</span>
+
+                <div className="text-center text-[11px] pt-3 border-t border-dashed border-slate-400">
+                  Thank you for shopping with us!
                 </div>
-                {receiptMeta?.tendered != null && (
-                  <>
-                    <div className="flex justify-between">
-                      <span>Cash received</span>
-                      <span>{formatGHS(receiptMeta.tendered)}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span>Change</span>
-                      <span>{formatGHS(Math.max(0, receiptMeta.tendered - Number(receiptModalSale.total_amount)))}</span>
-                    </div>
-                  </>
-                )}
               </div>
 
-              <div className="text-center pt-3" style={{ borderTop: '1px dashed #888' }}>
-                Thank you for shopping with us.
+              <div className="grid grid-cols-2 gap-2">
+                <button onClick={() => window.print()} className={btnPrimary}>
+                  <Printer className="w-4 h-4" /> Print receipt
+                </button>
+                <button onClick={closeReceipt} className={`${btnGhost} min-h-11`}>
+                  Done
+                </button>
               </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <button onClick={() => window.print()} className="nx-btn nx-btn-primary">
-                <Printer className="w-4 h-4" /> Print receipt
-              </button>
-              <button onClick={closeReceipt} className="nx-btn nx-btn-ghost">Done</button>
             </div>
           </div>
         </div>

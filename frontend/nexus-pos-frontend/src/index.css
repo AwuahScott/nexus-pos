@@ -1,29 +1,146 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&display=swap');
 @import "tailwindcss";
 
+@theme {
+  --font-sans: 'Manrope', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--color-slate-950);
+    color: var(--color-slate-100);
+    font-family: var(--font-sans);
+    font-variant-numeric: tabular-nums;
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+
+  /* Tailwind v4 defaults borders to currentColor; keep the slate look everywhere */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-slate-800);
+  }
+
+  /* Tailwind v4 no longer sets a pointer cursor on buttons */
+  button:not(:disabled),
+  [role='button']:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
+
+  /* Cleaner number inputs (prices, quantities) */
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+  input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
+
+/* iOS Safari zooms the page when an input under 16px is focused */
+@media (max-width: 767px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}
+
+/* Slim scrollbars for lists, tables and the product grid */
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-700) transparent;
+}
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--color-slate-700);
+  border-radius: 8px;
+}
+
+/* Hide scrollbar on horizontally scrolling chip rows */
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* ------------------------------------------------------------------
+   PRINTING
+   Prints only #printable-receipt (sales receipt) or #printable-zreport
+   (shift closing report) on 80mm thermal paper. All app chrome is hidden.
+------------------------------------------------------------------- */
 @media print {
+  @page {
+    size: 80mm auto;
+    margin: 0;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    background: #fff !important;
+    color: #000 !important;
+  }
+
+  /* Collapse the app so it adds no blank pages */
+  #root {
+    height: 0 !important;
+    overflow: hidden !important;
+  }
+
   body * {
-    visibility: hidden;
+    visibility: hidden !important;
   }
 
-  #thermal-receipt-area,
-  #thermal-receipt-area * {
-    visibility: visible;
+  #printable-receipt,
+  #printable-receipt *,
+  #printable-zreport,
+  #printable-zreport * {
+    visibility: visible !important;
+    color: #000 !important;
+    border-color: #000 !important;
   }
 
-  #thermal-receipt-area {
-    position: fixed;
-    left: 0;
-    top: 0;
-    width: 80mm;
-    padding: 8px;
-    background: #ffffff !important;
-    color: #000000 !important;
+  #printable-receipt,
+  #printable-zreport {
+    display: block !important;
+    position: fixed !important;
+    left: 0 !important;
+    top: 0 !important;
+    width: 80mm !important;
+    max-width: 80mm !important;
+    margin: 0 !important;
+    padding: 4mm !important;
+    border: 0 !important;
+    border-radius: 0 !important;
     box-shadow: none !important;
-    border: none !important;
-    font-family: "Courier New", Courier, monospace;
-  }
-
-  .no-print {
-    display: none !important;
+    background: #fff !important;
+    font-family: var(--font-mono) !important;
+    font-size: 11px !important;
+    line-height: 1.35 !important;
   }
 }
