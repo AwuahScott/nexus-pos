@@ -754,6 +754,23 @@ export default function App() {
     }
   };
 
+  const handleDeleteOrg = async (org) => {
+    if (
+      !window.confirm(
+        `Permanently delete ${org.business_name} and all its branches, products, staff, and sales? This cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    try {
+      await apiFetch(`/super/organizations/${org.id}`, { method: 'DELETE' }); // 204 No Content
+      setOrgs((prev) => prev.filter((o) => o.id !== org.id));
+      showToast(`${org.business_name} deleted.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
   const handleSaveSettings = async (e) => {
     e.preventDefault();
     if (!settingsForm || settingsSaving) return;
@@ -1564,7 +1581,7 @@ export default function App() {
                 <Stat label="Locked / expired" value={orgStats.locked} tone="danger" />
               </div>
 
-              <TableWrap minWidth="min-w-[1000px]">
+              <TableWrap minWidth="min-w-[1120px]">
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>Business</th>
@@ -1623,6 +1640,14 @@ export default function App() {
                               }`}
                             >
                               <Lock className="w-3.5 h-3.5" /> {org.is_active ? 'Lock' : 'Unlock'}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteOrg(org)}
+                              aria-label={`Delete ${org.business_name}`}
+                              title="Delete organization"
+                              className={`${btnGhost} text-rose-300 hover:bg-rose-500/15`}
+                            >
+                              <Trash2 className="w-3.5 h-3.5" /> Delete
                             </button>
                           </div>
                         </td>

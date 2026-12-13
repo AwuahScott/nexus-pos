@@ -283,6 +283,29 @@ def toggle_organization_lock(
     db.refresh(org)
     return build_org_out(db, org)
 
+@router.delete("/super/organizations/{org_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_organization(
+    org_id: int,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    org = db.get(models.Organization, org_id)
+    if not org:
+        raise HTTPException(status_code=404, detail="Organization not found.")
+
+    # Delete sales first because Sale -> Shop and SaleItem -> Product use ondelete="RESTRICT"
+    shop_ids = db.scalars(select(models.Shop.id).where(models.Shop.organization_id == org.id)).all()
+    if shop_ids:
+        sales = db.scalars(select(models.Sale).where(models.Sale.shop_id.in_(shop_ids))).all()
+        for sale in sales:
+            db.delete(sale)
+        db.flush()
+
+    db.delete(org)
+    db.commit()
+    return None
+
+
 
 # --- 2. TENANT STAFF USERS ---
 @router.post("/users", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
