@@ -59,6 +59,15 @@ class ProductRestock(BaseModel):
     add_qty: int = Field(..., ge=0)
     new_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
 
+class ProductUpdate(BaseModel):
+    sku: str = Field(..., min_length=2, max_length=50)
+    name: str = Field(..., min_length=2, max_length=200)
+    category: str = Field(..., min_length=2, max_length=80)
+    price: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2)
+    stock_qty: int = Field(..., ge=0)
+    min_stock: int = Field(default=5, ge=0)
+
+
 class ProductOut(ProductCreate):
     id: int
     model_config = ConfigDict(from_attributes=True)

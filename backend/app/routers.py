@@ -273,6 +273,68 @@ def restock_product(
     db.refresh(product)
     return product
 
+@router.put("/products/{product_id}", response_model=schemas.ProductOut)
+def update_product(
+    product_id: int,
+    payload: schemas.ProductUpdate,
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    product = db.scalars(
+        select(models.Product)
+        .join(models.Shop)
+        .where(
+            models.Product.id == product_id,
+            models.Shop.organization_id == current_admin.organization_id,
+        )
+    ).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found in your organization.")
+
+    product.sku = payload.sku.strip()
+    product.name = payload.name.strip()
+    product.category = payload.category.strip()
+    product.price = payload.price
+    product.stock_qty = payload.stock_qty
+    product.min_stock = payload.min_stock
+
+    try:
+        db.commit()
+        db.refresh(product)
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=f"SKU '{payload.sku}' already exists in this branch.")
+    return product
+
+@router.delete("/products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_product(
+    product_id: int,
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    product = db.scalars(
+        select(models.Product)
+        .join(models.Shop)
+        .where(
+            models.Product.id == product_id,
+            models.Shop.organization_id == current_admin.organization_id,
+        )
+    ).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found in your organization.")
+
+    db.delete(product)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot delete this product because it is already linked to past sales receipts. Set its stock to 0 instead.",
+        )
+    return None
+
+
 
 # --- 4. ATOMIC CHECKOUT & SALES ---
 @router.post("/sales", response_model=schemas.SaleOut, status_code=status.HTTP_201_CREATED)
