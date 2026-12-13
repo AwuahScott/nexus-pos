@@ -312,3 +312,51 @@ def toggle_user_active(
     db.commit()
     db.refresh(user)
     return user
+
+@router.get("/analytics/daily-closing", response_model=schemas.DailyClosingReport)
+def get_daily_closing_report(
+    shop_id: int = Query(...),
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    target_shop_id = current_user.shop_id if current_user.role == "cashier" else shop_id
+    shop = db.get(models.Shop, target_shop_id)
+    if not shop:
+        raise HTTPException(status_code=404, detail="Shop not found.")
+
+    today_start = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+    rows = db.execute(
+        select(
+            models.Sale.payment_method,
+            func.count(models.Sale.id).label("order_count"),
+            func.coalesce(func.sum(models.Sale.total_amount), Decimal("0.00")).label("total_amount"),
+        )
+        .where(
+            models.Sale.shop_id == target_shop_id,
+            models.Sale.created_at >= today_start,
+        )
+        .group_by(models.Sale.payment_method)
+    ).all()
+
+    breakdown = [
+        schemas.PaymentBreakdownItem(
+            payment_method=row.payment_method,
+            order_count=row.order_count,
+            total_amount=row.total_amount,
+        )
+        for row in rows
+    ]
+
+    total_orders = sum(item.order_count for item in breakdown)
+    total_revenue = sum((item.total_amount for item in breakdown), Decimal("0.00"))
+
+    return schemas.DailyClosingReport(
+        shop_id=shop.id,
+        shop_name=shop.name,
+        report_date=today_start.strftime("%Y-%m-%d"),
+        total_orders=total_orders,
+        total_revenue=total_revenue,
+        breakdown=breakdown,
+    )
+

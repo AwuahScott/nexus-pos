@@ -89,3 +89,17 @@ class ProductRestock(BaseModel):
     add_qty: int = Field(..., ge=0)
     new_price: Decimal | None = Field(default=None, gt=0, max_digits=10, decimal_places=2)
 
+class PaymentBreakdownItem(BaseModel):
+    payment_method: str
+    order_count: int
+    total_amount: Decimal
+
+class DailyClosingReport(BaseModel):
+    shop_id: int
+    shop_name: str
+    report_date: str
+    total_orders: int
+    total_revenue: Decimal
+    breakdown: List[PaymentBreakdownItem]
+
+
