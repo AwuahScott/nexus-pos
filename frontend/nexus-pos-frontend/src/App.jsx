@@ -10,6 +10,7 @@ import {
   Minus,
   Search,
   Trash2,
+  Pencil,
   CheckCircle2,
   AlertTriangle,
   LogOut,
@@ -208,6 +209,12 @@ export default function App() {
     min_stock: 5,
   });
   const [restockModal, setRestockModal] = useState(null);
+  const [editModal, setEditModal] = useState(null); // { id, sku, name, category, price, stock_qty, min_stock }
+  const [editError, setEditError] = useState('');
+  const [editSaving, setEditSaving] = useState(false);
+  const [deleteModal, setDeleteModal] = useState(null); // product being deleted
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteLoading, setDeleteLoading] = useState(false);
   const [newShop, setNewShop] = useState({ name: '', location: '', status: 'Active' });
   const [newStaff, setNewStaff] = useState({
     full_name: '',
@@ -511,6 +518,8 @@ export default function App() {
       if (e.key === 'Escape') {
         setSidebarOpen(false);
         setCartOpen(false);
+        setEditModal(null);
+        setDeleteModal(null);
       }
       if (!token || activeTab !== 'pos' || receiptModalSale) return;
       if (e.key === 'F2') {
@@ -570,6 +579,84 @@ export default function App() {
       loadBranchData(selectedShopId);
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  };
+
+  const openEditModal = (p) => {
+    setEditError('');
+    setEditModal({
+      id: p.id,
+      sku: p.sku,
+      name: p.name,
+      category: p.category || '',
+      price: String(p.price),
+      stock_qty: String(p.stock_qty),
+      min_stock: String(p.min_stock),
+    });
+  };
+
+  const handleEditSubmit = async (e) => {
+    e.preventDefault();
+    if (!editModal || editSaving) return;
+    setEditError('');
+    setEditSaving(true);
+    try {
+      const body = {
+        sku: editModal.sku.trim(),
+        name: editModal.name.trim(),
+        category: editModal.category.trim() || 'General',
+        price: Number(editModal.price),
+        stock_qty: parseInt(editModal.stock_qty, 10),
+        min_stock: parseInt(editModal.min_stock, 10),
+      };
+      const updated = await apiFetch(`/products/${editModal.id}`, {
+        method: 'PUT',
+        body: JSON.stringify(body),
+      });
+
+      // Update the list right away (the low-stock badge is derived from it)
+      const existing = products.find((pr) => pr.id === editModal.id) || {};
+      const merged = { ...existing, ...body, ...(updated && updated.id ? updated : {}) };
+      setProducts((prev) => prev.map((pr) => (pr.id === merged.id ? merged : pr)));
+
+      // Keep any open sale in step with the new price / stock
+      setCart((prev) =>
+        prev
+          .map((item) =>
+            item.product.id === merged.id
+              ? { ...item, product: merged, quantity: Math.min(item.quantity, Math.max(merged.stock_qty, 0)) }
+              : item
+          )
+          .filter((item) => item.quantity > 0)
+      );
+
+      setEditModal(null);
+      showToast('Product updated.');
+      loadBranchData(selectedShopId); // refresh server-side analytics in the background
+    } catch (err) {
+      setEditError(err.message);
+    } finally {
+      setEditSaving(false);
+    }
+  };
+
+  const handleDeleteConfirm = async () => {
+    if (!deleteModal || deleteLoading) return;
+    setDeleteError('');
+    setDeleteLoading(true);
+    try {
+      await apiFetch(`/products/${deleteModal.id}`, { method: 'DELETE' }); // 204 No Content
+      const removedId = deleteModal.id;
+      const removedName = deleteModal.name;
+      setProducts((prev) => prev.filter((pr) => pr.id !== removedId));
+      setCart((prev) => prev.filter((item) => item.product.id !== removedId));
+      setDeleteModal(null);
+      showToast(`"${removedName}" deleted.`);
+      loadBranchData(selectedShopId);
+    } catch (err) {
+      setDeleteError(err.message); // e.g. 400: product is linked to past sales
+    } finally {
+      setDeleteLoading(false);
     }
   };
 
@@ -1539,7 +1626,7 @@ export default function App() {
                 />
               </div>
 
-              <TableWrap minWidth="min-w-[760px]">
+              <TableWrap minWidth="min-w-[880px]">
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>SKU</th>
@@ -1574,12 +1661,33 @@ export default function App() {
                           </Pill>
                         </td>
                         <td className={`${tdCls} text-right`}>
-                          <button
-                            onClick={() => setRestockModal({ product: p, add_qty: 10, new_price: '' })}
-                            className={`${btnGhost} text-emerald-300`}
-                          >
-                            <RefreshCw className="w-3.5 h-3.5" /> Restock / price
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => setRestockModal({ product: p, add_qty: 10, new_price: '' })}
+                              className={`${btnGhost} text-emerald-300`}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" /> Restock / price
+                            </button>
+                            <button
+                              onClick={() => openEditModal(p)}
+                              aria-label={`Edit ${p.name}`}
+                              title="Edit product"
+                              className={`${btnGhost} px-3 text-indigo-300`}
+                            >
+                              <Pencil className="w-4 h-4" />
+                            </button>
+                            <button
+                              onClick={() => {
+                                setDeleteError('');
+                                setDeleteModal(p);
+                              }}
+                              aria-label={`Delete ${p.name}`}
+                              title="Delete product"
+                              className={`${btnGhost} px-3 text-rose-300 hover:bg-rose-500/15`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1878,6 +1986,165 @@ export default function App() {
                 Save inventory update
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit product modal */}
+      {editModal && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`${card} w-full sm:max-w-lg p-5 sm:p-6 space-y-4 rounded-b-none sm:rounded-b-2xl max-h-[92dvh] overflow-y-auto pb-[calc(1.25rem+env(safe-area-inset-bottom))]`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit product"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-bold text-white">Edit product</h3>
+              <button
+                onClick={() => setEditModal(null)}
+                aria-label="Close"
+                className="p-1 text-slate-400 hover:text-white"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {editError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{editError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleEditSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Barcode / SKU">
+                <input
+                  type="text"
+                  required
+                  value={editModal.sku}
+                  onChange={(e) => setEditModal({ ...editModal, sku: e.target.value })}
+                  className={`${inputCls} font-mono`}
+                />
+              </Field>
+              <Field label="Category">
+                <input
+                  type="text"
+                  value={editModal.category}
+                  onChange={(e) => setEditModal({ ...editModal, category: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Product name" className="sm:col-span-2">
+                <input
+                  type="text"
+                  required
+                  value={editModal.name}
+                  onChange={(e) => setEditModal({ ...editModal, name: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Price (GH₵)">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  inputMode="decimal"
+                  required
+                  value={editModal.price}
+                  onChange={(e) => setEditModal({ ...editModal, price: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Quantity in stock">
+                <input
+                  type="number"
+                  min="0"
+                  inputMode="numeric"
+                  required
+                  value={editModal.stock_qty}
+                  onChange={(e) => setEditModal({ ...editModal, stock_qty: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Low-stock alert at" className="sm:col-span-2">
+                <input
+                  type="number"
+                  min="0"
+                  inputMode="numeric"
+                  required
+                  value={editModal.min_stock}
+                  onChange={(e) => setEditModal({ ...editModal, min_stock: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <div className="sm:col-span-2 grid grid-cols-2 gap-2 pt-1">
+                <button type="button" onClick={() => setEditModal(null)} className={`${btnGhost} min-h-11`}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={editSaving} className={btnPrimary}>
+                  {editSaving ? 'Saving…' : 'Save changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete product confirmation */}
+      {deleteModal && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`${card} w-full sm:max-w-md p-5 sm:p-6 space-y-4 rounded-b-none sm:rounded-b-2xl max-h-[92dvh] overflow-y-auto pb-[calc(1.25rem+env(safe-area-inset-bottom))]`}
+            role="alertdialog"
+            aria-modal="true"
+            aria-label="Delete product"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0">
+                <Trash2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="font-bold text-white">Delete this product?</h3>
+                <p className="text-sm text-slate-400 mt-1 break-words">
+                  <span className="font-semibold text-slate-200">{deleteModal.name}</span>{' '}
+                  <span className="font-mono text-xs">({deleteModal.sku})</span> will be removed from this branch.
+                  This cannot be undone.
+                </p>
+              </div>
+            </div>
+
+            {deleteError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm space-y-1.5">
+                <div className="flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{deleteError}</span>
+                </div>
+                <p className="text-xs text-rose-200/70 pl-6">
+                  Products with past sales usually can’t be deleted. Use Edit and set the stock to 0 to stop selling
+                  it.
+                </p>
+              </div>
+            )}
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setDeleteModal(null)}
+                disabled={deleteLoading}
+                className={`${btnGhost} min-h-11`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleDeleteConfirm}
+                disabled={deleteLoading}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 min-h-11 rounded-xl bg-rose-500 text-white font-bold text-sm hover:bg-rose-400 active:scale-[0.98] transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-300 disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Trash2 className="w-4 h-4" /> {deleteLoading ? 'Deleting…' : 'Delete product'}
+              </button>
+            </div>
           </div>
         </div>
       )}
