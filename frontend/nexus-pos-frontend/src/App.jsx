@@ -38,6 +38,11 @@ const formatGHS = (value) => {
   })}`;
 };
 
+const errorMessage = (data, fallback) => {
+  if (Array.isArray(data?.detail)) return data.detail.map((d) => d.msg).join(', ');
+  return data?.detail || fallback;
+};
+
 const formatDate = (value) => {
   if (!value) return '—';
   const isDateOnly = /^\d{4}-\d{2}-\d{2}$/.test(String(value));
@@ -152,9 +157,17 @@ export default function App() {
       return null;
     }
   });
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'setup'
-  const [authForm, setAuthForm] = useState({ full_name: '', username: '', password: '' });
+  const [businessName, setBusinessName] = useState(() => localStorage.getItem('nexus_business') || '');
+  const [authMode, setAuthMode] = useState('login'); // 'login' | 'onboard'
+  const [authForm, setAuthForm] = useState({
+    platform_key: '',
+    business_name: '',
+    owner_full_name: '',
+    username: '',
+    password: '',
+  });
   const [authError, setAuthError] = useState('');
+  const [authSuccess, setAuthSuccess] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
 
   // Navigation & layout
@@ -231,8 +244,10 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('nexus_token');
     localStorage.removeItem('nexus_user');
+    localStorage.removeItem('nexus_business');
     setToken('');
     setCurrentUser(null);
+    setBusinessName('');
     setCart([]);
     setShops([]);
     setProducts([]);
@@ -247,23 +262,35 @@ export default function App() {
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
+    setAuthSuccess('');
     setAuthLoading(true);
     try {
-      if (authMode === 'setup') {
-        const res = await fetch(`${API_BASE}/auth/setup-admin`, {
+      if (authMode === 'onboard') {
+        const res = await fetch(`${API_BASE}/auth/register-business`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            full_name: authForm.full_name,
-            username: authForm.username,
+            platform_key: authForm.platform_key,
+            business_name: authForm.business_name.trim(),
+            owner_full_name: authForm.owner_full_name.trim(),
+            username: authForm.username.trim(),
             password: authForm.password,
-            role: 'admin',
-            shop_id: null,
           }),
         });
         const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(d.detail || 'Setup failed');
-        showToast('Owner account created. Signing you in…');
+        if (!res.ok) throw new Error(errorMessage(d, 'Business registration failed'));
+
+        // 201 Created: back to Sign In with the new admin username pre-filled
+        setAuthForm({
+          platform_key: '',
+          business_name: '',
+          owner_full_name: '',
+          username: (d.username || authForm.username).trim().toLowerCase(),
+          password: '',
+        });
+        setAuthMode('login');
+        setAuthSuccess('Business registered! Sign in with your new Admin credentials.');
+        return;
       }
 
       const formBody = new URLSearchParams();
@@ -276,12 +303,16 @@ export default function App() {
         body: formBody,
       });
       const loginData = await loginRes.json().catch(() => ({}));
-      if (!loginRes.ok) throw new Error(loginData.detail || 'Login failed');
+      if (!loginRes.ok) throw new Error(errorMessage(loginData, 'Login failed'));
 
+      const biz = loginData.business_name || '';
       localStorage.setItem('nexus_token', loginData.access_token);
       localStorage.setItem('nexus_user', JSON.stringify(loginData.user));
+      localStorage.setItem('nexus_business', biz);
       setToken(loginData.access_token);
       setCurrentUser(loginData.user);
+      setBusinessName(biz);
+      setAuthForm((f) => ({ ...f, password: '' }));
       setActiveTab('pos');
     } catch (err) {
       setAuthError(err.message);
@@ -630,8 +661,9 @@ export default function App() {
       .slice(0, 5);
   }, [sales]);
 
-  /* ================= LOGIN / FIRST-TIME SETUP ================= */
+  /* ================= LOGIN / ONBOARD BUSINESS ================= */
   if (!token || !currentUser) {
+    const isOnboard = authMode === 'onboard';
     return (
       <div className="min-h-dvh bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
         <div className={`${card} w-full max-w-md p-6 sm:p-8 shadow-2xl shadow-black/40`}>
@@ -648,7 +680,7 @@ export default function App() {
           <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-6">
             {[
               { id: 'login', label: 'Staff sign in' },
-              { id: 'setup', label: 'First-time setup' },
+              { id: 'onboard', label: 'Onboard Business' },
             ].map((m) => (
               <button
                 key={m.id}
@@ -656,6 +688,7 @@ export default function App() {
                 onClick={() => {
                   setAuthMode(m.id);
                   setAuthError('');
+                  setAuthSuccess('');
                 }}
                 className={`py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition ${
                   authMode === m.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
@@ -666,10 +699,21 @@ export default function App() {
             ))}
           </div>
 
-          {authMode === 'setup' && (
+          {isOnboard && (
             <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-              Use this once on a new installation. The owner account can add branches and staff afterwards.
+              Register a new business and its first admin account. You need the onboarding key supplied by the
+              platform vendor.
             </p>
+          )}
+
+          {authSuccess && (
+            <div
+              role="status"
+              className="mb-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm flex items-start gap-2"
+            >
+              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{authSuccess}</span>
+            </div>
           )}
 
           {authError && (
@@ -680,19 +724,41 @@ export default function App() {
           )}
 
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authMode === 'setup' && (
-              <Field label="Owner full name">
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Kwame Mensah"
-                  value={authForm.full_name}
-                  onChange={(e) => setAuthForm({ ...authForm, full_name: e.target.value })}
-                  className={inputCls}
-                />
-              </Field>
+            {isOnboard && (
+              <>
+                <Field label="Vendor Onboarding Key">
+                  <input
+                    type="password"
+                    required
+                    autoComplete="off"
+                    value={authForm.platform_key}
+                    onChange={(e) => setAuthForm({ ...authForm, platform_key: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Business / Enterprise Name">
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Kwame Electronics Ltd"
+                    value={authForm.business_name}
+                    onChange={(e) => setAuthForm({ ...authForm, business_name: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Owner Full Name">
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Kwame Mensah"
+                    value={authForm.owner_full_name}
+                    onChange={(e) => setAuthForm({ ...authForm, owner_full_name: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+              </>
             )}
-            <Field label="Username">
+            <Field label={isOnboard ? 'Admin Username' : 'Username'}>
               <input
                 type="text"
                 required
@@ -703,12 +769,12 @@ export default function App() {
                 className={inputCls}
               />
             </Field>
-            <Field label="Password">
+            <Field label={isOnboard ? 'Admin Password' : 'Password'}>
               <input
                 type="password"
                 required
                 minLength={6}
-                autoComplete={authMode === 'setup' ? 'new-password' : 'current-password'}
+                autoComplete={isOnboard ? 'new-password' : 'current-password'}
                 placeholder="At least 6 characters"
                 value={authForm.password}
                 onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
@@ -717,7 +783,13 @@ export default function App() {
             </Field>
             <button type="submit" disabled={authLoading} className={`${btnPrimary} w-full`}>
               <Lock className="w-4 h-4" />
-              {authLoading ? 'Signing in…' : authMode === 'setup' ? 'Create owner account' : 'Sign in'}
+              {authLoading
+                ? isOnboard
+                  ? 'Registering…'
+                  : 'Signing in…'
+                : isOnboard
+                ? 'Register business'
+                : 'Sign in'}
             </button>
           </form>
         </div>
@@ -990,6 +1062,13 @@ export default function App() {
               <X className="w-5 h-5" />
             </button>
           </div>
+
+          {businessName && (
+            <div className="mx-1 mb-5 px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800">
+              <div className="text-[11px] font-medium text-slate-500">Business</div>
+              <div className="text-sm font-bold text-white leading-snug break-words">{businessName}</div>
+            </div>
+          )}
 
           <nav className="space-y-1">
             {navItems.map((item) => {
@@ -1825,6 +1904,9 @@ export default function App() {
                 className="bg-white text-slate-950 p-5 rounded-xl font-mono text-xs space-y-3 max-w-[22rem] mx-auto w-full"
               >
                 <div className="text-center border-b border-dashed border-slate-400 pb-3">
+                  {businessName && (
+                    <div className="font-extrabold text-base uppercase tracking-wide mb-1">{businessName}</div>
+                  )}
                   <div className="font-bold text-sm uppercase">{activeShop?.name || 'NexusPOS Retail'}</div>
                   <div>{activeShop?.location}</div>
                   <div className="mt-1.5">Receipt: {receiptModalSale.receipt_number}</div>
