@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  #thermal-receipt-area,
+  #thermal-receipt-area * {
+    visibility: visible;
+  }
+
+  #thermal-receipt-area {
+    position: fixed;
+    left: 0;
+    top: 0;
+    width: 80mm;
+    padding: 8px;
+    background: #ffffff !important;
+    color: #000000 !important;
+    box-shadow: none !important;
+    border: none !important;
+    font-family: "Courier New", Courier, monospace;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+}
