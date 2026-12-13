@@ -33,8 +33,11 @@ def as_utc(dt: datetime) -> datetime:
 
 
 def compute_days_remaining(expires_at: datetime) -> int:
-    delta = as_utc(expires_at) - datetime.now(timezone.utc)
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    delta = expires_at - datetime.now(timezone.utc)
     return math.ceil(delta.total_seconds() / 86400)
+
 
 
 def get_verified_shop(db: Session, current_user: models.User, requested_shop_id: int) -> models.Shop:
@@ -713,3 +716,56 @@ def get_daily_closing_report(
         total_revenue=total_revenue,
         breakdown=breakdown,
     )
+
+@router.patch("/auth/change-password")
+def change_own_password(
+    payload: schemas.PasswordChangeSelf,
+    db: Session = Depends(get_db),
+    current_user: models.User = Depends(get_current_user),
+):
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
+
+    current_user.hashed_password = hash_password(payload.new_password)
+    db.commit()
+    return {"message": "Password updated successfully."}
+
+@router.patch("/users/{user_id}/reset-password")
+def admin_reset_staff_password(
+    user_id: int,
+    payload: schemas.PasswordResetAdmin,
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    user = db.scalars(
+        select(models.User).where(
+            models.User.id == user_id,
+            models.User.organization_id == current_admin.organization_id,
+        )
+    ).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="Staff member not found in your organization.")
+
+    user.hashed_password = hash_password(payload.new_password)
+    db.commit()
+    return {"message": f"Password reset for {user.username}."}
+
+@router.patch("/super/organizations/{org_id}/reset-owner-password")
+def super_admin_reset_owner_password(
+    org_id: int,
+    payload: schemas.PasswordResetAdmin,
+    db: Session = Depends(get_db),
+    _: models.User = Depends(require_super_admin),
+):
+    owner = db.scalars(
+        select(models.User).where(
+            models.User.organization_id == org_id,
+            models.User.role == "admin",
+        )
+    ).first()
+    if not owner:
+        raise HTTPException(status_code=404, detail="Owner account not found for this organization.")
+
+    owner.hashed_password = hash_password(payload.new_password)
+    db.commit()
+    return {"message": f"Owner password reset for {owner.username}."}

@@ -32,6 +32,7 @@ import {
   MessageCircle,
   Clock,
   Copy,
+  Key,
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -237,6 +238,11 @@ export default function App() {
   const [extendModal, setExtendModal] = useState(null); // { org, preset, custom, max_shops }
   const [extendError, setExtendError] = useState('');
   const [extendSaving, setExtendSaving] = useState(false);
+
+  // Password reset / change modal (mode: 'org' | 'staff' | 'self')
+  const [pwModal, setPwModal] = useState(null); // { mode, target, current_password, new_password, confirm }
+  const [pwError, setPwError] = useState('');
+  const [pwSaving, setPwSaving] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Navigation & layout
@@ -598,6 +604,7 @@ export default function App() {
         setDeleteModal(null);
         setOnboardOpen(false);
         setExtendModal(null);
+        setPwModal(null);
       }
       if (!token || activeTab !== 'pos' || receiptModalSale) return;
       if (e.key === 'F2') {
@@ -768,6 +775,69 @@ export default function App() {
       showToast(`${org.business_name} deleted.`);
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  };
+
+  const openPasswordModal = (mode, target = null) => {
+    setPwError('');
+    setPwModal({ mode, target, current_password: '', new_password: '', confirm: '' });
+    setSidebarOpen(false);
+  };
+
+  const handlePasswordSubmit = async (e) => {
+    e.preventDefault();
+    if (!pwModal || pwSaving) return;
+    if (pwModal.new_password.length < 6) {
+      setPwError('New password must be at least 6 characters.');
+      return;
+    }
+    if (pwModal.new_password !== pwModal.confirm) {
+      setPwError('The new passwords do not match.');
+      return;
+    }
+    setPwError('');
+    setPwSaving(true);
+    try {
+      if (pwModal.mode === 'self') {
+        // Direct call so a wrong current password (401) shows here instead of signing the user out
+        const res = await fetch(`${API_BASE}/auth/change-password`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify({
+            current_password: pwModal.current_password,
+            new_password: pwModal.new_password,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.status === 403 && isLockDetail(data.detail)) {
+          setPwModal(null);
+          setLockout(data.detail);
+          return;
+        }
+        if (!res.ok) {
+          throw new Error(
+            errorMessage(data, res.status === 401 ? 'Current password is incorrect.' : 'Could not change password')
+          );
+        }
+        setPwModal(null);
+        showToast('Your password has been changed.');
+        return;
+      }
+
+      const isOrg = pwModal.mode === 'org';
+      await apiFetch(
+        isOrg
+          ? `/super/organizations/${pwModal.target.id}/reset-owner-password`
+          : `/users/${pwModal.target.id}/reset-password`,
+        { method: 'PATCH', body: JSON.stringify({ new_password: pwModal.new_password }) }
+      );
+      const who = isOrg ? `${pwModal.target.business_name}'s owner` : pwModal.target.full_name;
+      setPwModal(null);
+      showToast(`Password reset for ${who}.`);
+    } catch (err) {
+      setPwError(err.message);
+    } finally {
+      setPwSaving(false);
     }
   };
 
@@ -1444,6 +1514,9 @@ export default function App() {
               <div className="text-[11px] text-slate-400 capitalize">{currentUser.role.replace('_', ' ')}</div>
             </div>
           </div>
+          <button onClick={() => openPasswordModal('self')} className={`${btnGhost} w-full`}>
+            <Key className="w-4 h-4" /> Change password
+          </button>
           <button onClick={handleLogout} className={`${btnGhost} w-full hover:text-rose-300`}>
             <LogOut className="w-4 h-4" /> Sign out
           </button>
@@ -1581,7 +1654,7 @@ export default function App() {
                 <Stat label="Locked / expired" value={orgStats.locked} tone="danger" />
               </div>
 
-              <TableWrap minWidth="min-w-[1120px]">
+              <TableWrap minWidth="min-w-[1300px]">
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>Business</th>
@@ -1640,6 +1713,14 @@ export default function App() {
                               }`}
                             >
                               <Lock className="w-3.5 h-3.5" /> {org.is_active ? 'Lock' : 'Unlock'}
+                            </button>
+                            <button
+                              onClick={() => openPasswordModal('org', org)}
+                              aria-label={`Reset owner password for ${org.business_name}`}
+                              title="Reset owner password"
+                              className={`${btnGhost} text-indigo-300`}
+                            >
+                              <Key className="w-3.5 h-3.5" /> Reset password
                             </button>
                             <button
                               onClick={() => handleDeleteOrg(org)}
@@ -2352,7 +2433,7 @@ export default function App() {
                 </button>
               </form>
 
-              <TableWrap minWidth="min-w-[720px]">
+              <TableWrap minWidth="min-w-[860px]">
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>Name</th>
@@ -2379,9 +2460,19 @@ export default function App() {
                       </td>
                       <td className={`${tdCls} text-right`}>
                         {u.id !== currentUser.id && (
-                          <button onClick={() => handleToggleStaff(u.id)} className={btnGhost}>
-                            {u.is_active ? 'Suspend' : 'Reactivate'}
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => openPasswordModal('staff', u)}
+                              aria-label={`Reset password for ${u.full_name}`}
+                              title="Reset password"
+                              className={`${btnGhost} text-indigo-300`}
+                            >
+                              <Key className="w-3.5 h-3.5" /> Reset password
+                            </button>
+                            <button onClick={() => handleToggleStaff(u.id)} className={btnGhost}>
+                              {u.is_active ? 'Suspend' : 'Reactivate'}
+                            </button>
+                          </div>
                         )}
                       </td>
                     </tr>
@@ -2466,6 +2557,100 @@ export default function App() {
               <button type="submit" className={`${btnPrimary} w-full`}>
                 Save inventory update
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Password reset / change modal */}
+      {pwModal && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`${card} w-full sm:max-w-md p-5 sm:p-6 space-y-4 rounded-b-none sm:rounded-b-2xl max-h-[92dvh] overflow-y-auto pb-[calc(1.25rem+env(safe-area-inset-bottom))]`}
+            role="dialog"
+            aria-modal="true"
+            aria-label={pwModal.mode === 'self' ? 'Change password' : 'Reset password'}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-white">
+                  {pwModal.mode === 'self'
+                    ? 'Change your password'
+                    : pwModal.mode === 'org'
+                    ? 'Reset owner password'
+                    : 'Reset staff password'}
+                </h3>
+                <p className="text-sm text-slate-400 mt-0.5 break-words">
+                  {pwModal.mode === 'self'
+                    ? `Signed in as ${currentUser.username}`
+                    : pwModal.mode === 'org'
+                    ? `Owner of ${pwModal.target.business_name}`
+                    : `${pwModal.target.full_name} (${pwModal.target.username})`}
+                </p>
+              </div>
+              <button onClick={() => setPwModal(null)} aria-label="Close" className="p-1 text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {pwError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{pwError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handlePasswordSubmit} className="space-y-4">
+              {pwModal.mode === 'self' && (
+                <Field label="Current password">
+                  <input
+                    type="password"
+                    required
+                    autoFocus
+                    autoComplete="current-password"
+                    value={pwModal.current_password}
+                    onChange={(e) => setPwModal({ ...pwModal, current_password: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+              )}
+              <Field label="New password">
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoFocus={pwModal.mode !== 'self'}
+                  autoComplete="new-password"
+                  placeholder="At least 6 characters"
+                  value={pwModal.new_password}
+                  onChange={(e) => setPwModal({ ...pwModal, new_password: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Confirm new password">
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  value={pwModal.confirm}
+                  onChange={(e) => setPwModal({ ...pwModal, confirm: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              {pwModal.mode !== 'self' && (
+                <p className="text-xs text-slate-500 leading-relaxed">
+                  Share the new password with them privately. They can change it themselves after signing in.
+                </p>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setPwModal(null)} className={`${btnGhost} min-h-11`}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={pwSaving} className={btnPrimary}>
+                  {pwSaving ? 'Saving…' : pwModal.mode === 'self' ? 'Change password' : 'Reset password'}
+                </button>
+              </div>
             </form>
           </div>
         </div>

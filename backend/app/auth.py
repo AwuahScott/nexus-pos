@@ -81,9 +81,12 @@ def get_current_user(
             },
         )
 
-    # Automatic expiration check (including grace period)
+       # Automatic expiration check (including grace period)
     now = datetime.now(timezone.utc)
-    cutoff = org.subscription_expires_at + timedelta(days=plat.grace_period_days)
+    expires_at = org.subscription_expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    cutoff = expires_at + timedelta(days=plat.grace_period_days)
     if now > cutoff:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -91,7 +94,7 @@ def get_current_user(
                 "code": "SUBSCRIPTION_EXPIRED",
                 "message": f"Subscription for {org.business_name} has expired. Please renew via MoMo to unlock.",
                 "business_name": org.business_name,
-                "expired_at": org.subscription_expires_at.isoformat(),
+                "expired_at": expires_at.isoformat(),
                 "momo_number": plat.momo_number,
                 "momo_name": plat.momo_name,
                 "support_whatsapp": plat.support_whatsapp,
@@ -100,6 +103,7 @@ def get_current_user(
         )
 
     return user
+
 
 def require_admin(current_user: Annotated[models.User, Depends(get_current_user)]) -> models.User:
     if current_user.role not in ("admin", "super_admin"):

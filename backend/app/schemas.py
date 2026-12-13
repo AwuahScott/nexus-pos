@@ -162,3 +162,11 @@ class DailyClosingReport(BaseModel):
     total_orders: int
     total_revenue: Decimal
     breakdown: List[PaymentBreakdownItem]
+
+class PasswordChangeSelf(BaseModel):
+    current_password: str = Field(..., min_length=6)
+    new_password: str = Field(..., min_length=6)
+
+class PasswordResetAdmin(BaseModel):
+    new_password: str = Field(..., min_length=6)
+
