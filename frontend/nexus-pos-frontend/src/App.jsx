@@ -27,6 +27,11 @@ import {
   Menu,
   ClipboardCheck,
   ChevronUp,
+  Building2,
+  Settings,
+  MessageCircle,
+  Clock,
+  Copy,
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -40,8 +45,58 @@ const formatGHS = (value) => {
 };
 
 const errorMessage = (data, fallback) => {
-  if (Array.isArray(data?.detail)) return data.detail.map((d) => d.msg).join(', ');
-  return data?.detail || fallback;
+  const d = data?.detail;
+  if (Array.isArray(d)) return d.map((x) => x.msg).join(', ');
+  if (d && typeof d === 'object') return d.message || fallback;
+  return d || fallback;
+};
+
+// 403 bodies like { detail: { code: 'SUBSCRIPTION_EXPIRED' | 'ACCOUNT_SUSPENDED', ... } }
+const isLockDetail = (detail) =>
+  !!detail &&
+  typeof detail === 'object' &&
+  (detail.code === 'SUBSCRIPTION_EXPIRED' || detail.code === 'ACCOUNT_SUSPENDED');
+
+const readJSON = (key) => {
+  try {
+    const v = localStorage.getItem(key);
+    return v ? JSON.parse(v) : null;
+  } catch {
+    return null;
+  }
+};
+
+const buildWhatsAppLink = (whatsapp, text) =>
+  `https://wa.me/${String(whatsapp || '').replace(/\D/g, '')}?text=${encodeURIComponent(text)}`;
+
+const renewalMessage = (business, momoNumber, momoName, price) =>
+  `Hello NexusPOS Support, I have sent ${formatGHS(price)} via MoMo to ${momoNumber} (${momoName}) ` +
+  `as the subscription renewal for "${business}". Please confirm my payment and reactivate my account.`;
+
+const EMPTY_ONBOARD = {
+  business_name: '',
+  owner_phone: '',
+  plan_name: 'Standard',
+  max_shops: '1',
+  initial_days: '30',
+  owner_full_name: '',
+  username: '',
+  password: '',
+};
+
+const toSettingsForm = (d) => ({
+  momo_number: d?.momo_number ?? '',
+  momo_name: d?.momo_name ?? '',
+  support_whatsapp: d?.support_whatsapp ?? '',
+  monthly_price_ghs: String(d?.monthly_price_ghs ?? ''),
+  grace_period_days: String(d?.grace_period_days ?? ''),
+});
+
+const orgBadge = (days) => {
+  if (days > 5) return { tone: 'ok', label: `${days} days left` };
+  if (days > 0) return { tone: 'warn', label: `${days} day${days === 1 ? '' : 's'} left` };
+  if (days === 0) return { tone: 'danger', label: 'Expired today' };
+  return { tone: 'danger', label: `Expired ${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} ago` };
 };
 
 const formatDate = (value) => {
@@ -102,6 +157,7 @@ const PageTitle = ({ title, sub, children }) => (
 
 const statTones = {
   ink: 'text-white',
+  danger: 'text-rose-400',
   ok: 'text-emerald-400',
   warn: 'text-amber-300',
   info: 'text-indigo-300',
@@ -136,6 +192,8 @@ const PAYMENT_METHODS = [
 ];
 
 const TAB_TITLES = {
+  orgs: 'Client Organizations',
+  billing: 'Platform Billing Settings',
   pos: 'POS Terminal',
   zreport: 'Shift Closing (Z-Report)',
   analytics: 'Analytics & KPIs',
@@ -159,20 +217,32 @@ export default function App() {
     }
   });
   const [businessName, setBusinessName] = useState(() => localStorage.getItem('nexus_business') || '');
-  const [authMode, setAuthMode] = useState('login'); // 'login' | 'onboard'
-  const [authForm, setAuthForm] = useState({
-    platform_key: '',
-    business_name: '',
-    owner_full_name: '',
-    username: '',
-    password: '',
-  });
+  const [billing, setBilling] = useState(() => readJSON('nexus_billing'));
+  const [daysRemaining, setDaysRemaining] = useState(() => readJSON('nexus_days'));
+  const [daysStamp, setDaysStamp] = useState(() => Number(localStorage.getItem('nexus_days_at')) || Date.now());
+  const [lockout, setLockout] = useState(null); // details from a SUBSCRIPTION_EXPIRED / ACCOUNT_SUSPENDED 403
+  const [copied, setCopied] = useState('');
+  const [authForm, setAuthForm] = useState({ username: '', password: '' });
   const [authError, setAuthError] = useState('');
-  const [authSuccess, setAuthSuccess] = useState('');
+
+  // Super admin console
+  const [orgs, setOrgs] = useState([]);
+  const [orgsLoading, setOrgsLoading] = useState(false);
+  const [settingsForm, setSettingsForm] = useState(null);
+  const [settingsSaving, setSettingsSaving] = useState(false);
+  const [onboardOpen, setOnboardOpen] = useState(false);
+  const [onboardForm, setOnboardForm] = useState(EMPTY_ONBOARD);
+  const [onboardError, setOnboardError] = useState('');
+  const [onboardSaving, setOnboardSaving] = useState(false);
+  const [extendModal, setExtendModal] = useState(null); // { org, preset, custom, max_shops }
+  const [extendError, setExtendError] = useState('');
+  const [extendSaving, setExtendSaving] = useState(false);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Navigation & layout
-  const [activeTab, setActiveTab] = useState('pos');
+  const [activeTab, setActiveTab] = useState(() =>
+    readJSON('nexus_user')?.role === 'super_admin' ? 'orgs' : 'pos'
+  );
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [cartOpen, setCartOpen] = useState(false);
   const [shops, setShops] = useState([]);
@@ -241,10 +311,12 @@ export default function App() {
       throw new Error('Session expired. Please sign in again.');
     }
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const detail = Array.isArray(data.detail) ? data.detail.map((d) => d.msg).join(', ') : data.detail;
-      throw new Error(detail || 'Request failed');
+    // Subscription expired / account suspended mid-session -> full-screen renewal card
+    if (res.status === 403 && isLockDetail(data.detail)) {
+      setLockout(data.detail);
+      throw new Error(data.detail.message || 'Subscription renewal required.');
     }
+    if (!res.ok) throw new Error(errorMessage(data, 'Request failed'));
     return data;
   };
 
@@ -252,9 +324,17 @@ export default function App() {
     localStorage.removeItem('nexus_token');
     localStorage.removeItem('nexus_user');
     localStorage.removeItem('nexus_business');
+    localStorage.removeItem('nexus_billing');
+    localStorage.removeItem('nexus_days');
+    localStorage.removeItem('nexus_days_at');
     setToken('');
     setCurrentUser(null);
     setBusinessName('');
+    setBilling(null);
+    setDaysRemaining(null);
+    setLockout(null);
+    setOrgs([]);
+    setSettingsForm(null);
     setCart([]);
     setShops([]);
     setProducts([]);
@@ -269,39 +349,10 @@ export default function App() {
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
     setAuthError('');
-    setAuthSuccess('');
     setAuthLoading(true);
     try {
-      if (authMode === 'onboard') {
-        const res = await fetch(`${API_BASE}/auth/register-business`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            platform_key: authForm.platform_key,
-            business_name: authForm.business_name.trim(),
-            owner_full_name: authForm.owner_full_name.trim(),
-            username: authForm.username.trim(),
-            password: authForm.password,
-          }),
-        });
-        const d = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(errorMessage(d, 'Business registration failed'));
-
-        // 201 Created: back to Sign In with the new admin username pre-filled
-        setAuthForm({
-          platform_key: '',
-          business_name: '',
-          owner_full_name: '',
-          username: (d.username || authForm.username).trim().toLowerCase(),
-          password: '',
-        });
-        setAuthMode('login');
-        setAuthSuccess('Business registered! Sign in with your new Admin credentials.');
-        return;
-      }
-
       const formBody = new URLSearchParams();
-      formBody.append('username', authForm.username);
+      formBody.append('username', authForm.username.trim());
       formBody.append('password', authForm.password);
 
       const loginRes = await fetch(`${API_BASE}/auth/login`, {
@@ -310,17 +361,35 @@ export default function App() {
         body: formBody,
       });
       const loginData = await loginRes.json().catch(() => ({}));
+
+      // Expired or suspended business: show the renewal screen instead of an error
+      if (loginRes.status === 403 && isLockDetail(loginData.detail)) {
+        setLockout({ ...loginData.detail, _username: authForm.username.trim() });
+        setAuthForm((f) => ({ ...f, password: '' }));
+        return;
+      }
       if (!loginRes.ok) throw new Error(errorMessage(loginData, 'Login failed'));
 
       const biz = loginData.business_name || '';
+      const days = loginData.days_remaining ?? null;
+      const bill = loginData.billing ?? null;
+      const stamp = Date.now();
+
       localStorage.setItem('nexus_token', loginData.access_token);
       localStorage.setItem('nexus_user', JSON.stringify(loginData.user));
       localStorage.setItem('nexus_business', biz);
+      localStorage.setItem('nexus_days', JSON.stringify(days));
+      localStorage.setItem('nexus_days_at', String(stamp));
+      localStorage.setItem('nexus_billing', JSON.stringify(bill));
+
       setToken(loginData.access_token);
       setCurrentUser(loginData.user);
       setBusinessName(biz);
+      setDaysRemaining(days);
+      setDaysStamp(stamp);
+      setBilling(bill);
       setAuthForm((f) => ({ ...f, password: '' }));
-      setActiveTab('pos');
+      setActiveTab(loginData.user?.role === 'super_admin' ? 'orgs' : 'pos');
     } catch (err) {
       setAuthError(err.message);
     } finally {
@@ -367,6 +436,13 @@ export default function App() {
   }, [activeTab, selectedShopId, token]);
 
   const loadInitialData = async () => {
+    // The platform owner has no shops or products: load the console data instead
+    if (currentUser?.role === 'super_admin') {
+      setActiveTab((t) => (t === 'orgs' || t === 'billing' ? t : 'orgs'));
+      loadOrgs();
+      loadPlatformSettings();
+      return;
+    }
     try {
       const shopData = await apiFetch('/shops');
       setShops(shopData);
@@ -520,6 +596,8 @@ export default function App() {
         setCartOpen(false);
         setEditModal(null);
         setDeleteModal(null);
+        setOnboardOpen(false);
+        setExtendModal(null);
       }
       if (!token || activeTab !== 'pos' || receiptModalSale) return;
       if (e.key === 'F2') {
@@ -580,6 +658,130 @@ export default function App() {
     } catch (err) {
       showToast(err.message, 'error');
     }
+  };
+
+  /* ---------------- Super admin actions ---------------- */
+  const loadOrgs = async () => {
+    setOrgsLoading(true);
+    try {
+      setOrgs(await apiFetch('/super/organizations'));
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setOrgsLoading(false);
+    }
+  };
+
+  const loadPlatformSettings = async () => {
+    try {
+      setSettingsForm(toSettingsForm(await apiFetch('/super/settings')));
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleOnboardOrg = async (e) => {
+    e.preventDefault();
+    if (onboardSaving) return;
+    setOnboardError('');
+    setOnboardSaving(true);
+    try {
+      const created = await apiFetch('/super/organizations', {
+        method: 'POST',
+        body: JSON.stringify({
+          business_name: onboardForm.business_name.trim(),
+          owner_phone: onboardForm.owner_phone.trim(),
+          plan_name: onboardForm.plan_name.trim() || 'Standard',
+          max_shops: parseInt(onboardForm.max_shops, 10) || 1,
+          initial_days: parseInt(onboardForm.initial_days, 10) || 30,
+          owner_full_name: onboardForm.owner_full_name.trim(),
+          username: onboardForm.username.trim(),
+          password: onboardForm.password,
+        }),
+      });
+      setOrgs((prev) => [created, ...prev]);
+      setOnboardOpen(false);
+      setOnboardForm(EMPTY_ONBOARD);
+      showToast(`${created.business_name} onboarded. Give the owner their admin login.`);
+    } catch (err) {
+      setOnboardError(err.message);
+    } finally {
+      setOnboardSaving(false);
+    }
+  };
+
+  const handleExtendSubmit = async (e) => {
+    e.preventDefault();
+    if (!extendModal || extendSaving) return;
+    const days =
+      extendModal.preset === 'custom' ? parseInt(extendModal.custom, 10) : parseInt(extendModal.preset, 10);
+    if (!days || days < 1) {
+      setExtendError('Enter a number of days (1 or more).');
+      return;
+    }
+    setExtendError('');
+    setExtendSaving(true);
+    try {
+      const body = { days_to_add: days };
+      if (extendModal.max_shops !== '') body.max_shops = parseInt(extendModal.max_shops, 10);
+      const updated = await apiFetch(`/super/organizations/${extendModal.org.id}/extend`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      });
+      setOrgs((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      setExtendModal(null);
+      showToast(`${updated.business_name} extended by ${days} day${days === 1 ? '' : 's'}.`);
+    } catch (err) {
+      setExtendError(err.message);
+    } finally {
+      setExtendSaving(false);
+    }
+  };
+
+  const handleToggleOrg = async (org) => {
+    if (
+      org.is_active &&
+      !window.confirm(`Lock ${org.business_name}? Their staff cannot sign in until you unlock or extend them.`)
+    ) {
+      return;
+    }
+    try {
+      const updated = await apiFetch(`/super/organizations/${org.id}/toggle-active`, { method: 'PATCH' });
+      setOrgs((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      showToast(updated.is_active ? `${updated.business_name} unlocked.` : `${updated.business_name} locked.`);
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  };
+
+  const handleSaveSettings = async (e) => {
+    e.preventDefault();
+    if (!settingsForm || settingsSaving) return;
+    setSettingsSaving(true);
+    try {
+      const saved = await apiFetch('/super/settings', {
+        method: 'PUT',
+        body: JSON.stringify({
+          momo_number: settingsForm.momo_number.trim(),
+          momo_name: settingsForm.momo_name.trim(),
+          support_whatsapp: settingsForm.support_whatsapp.replace(/\D/g, ''),
+          monthly_price_ghs: Number(settingsForm.monthly_price_ghs),
+          grace_period_days: parseInt(settingsForm.grace_period_days, 10),
+        }),
+      });
+      setSettingsForm(toSettingsForm(saved));
+      showToast('Billing settings saved.');
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setSettingsSaving(false);
+    }
+  };
+
+  const copyText = (key, value) => {
+    navigator.clipboard?.writeText(String(value)).catch(() => {});
+    setCopied(key);
+    setTimeout(() => setCopied(''), 1500);
   };
 
   const openEditModal = (p) => {
@@ -748,9 +950,91 @@ export default function App() {
       .slice(0, 5);
   }, [sales]);
 
-  /* ================= LOGIN / ONBOARD BUSINESS ================= */
+  /* ================= SUBSCRIPTION LOCKED / RENEWAL REQUIRED ================= */
+  if (lockout) {
+    const biz = lockout.business_name || businessName || '';
+    const reference = biz || lockout._username || '';
+    const suspended = lockout.code === 'ACCOUNT_SUSPENDED';
+    const waLink = lockout.support_whatsapp
+      ? buildWhatsAppLink(
+          lockout.support_whatsapp,
+          renewalMessage(reference, lockout.momo_number, lockout.momo_name, lockout.monthly_price_ghs)
+        )
+      : null;
+    return (
+      <div className="min-h-dvh bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
+        <div className={`${card} w-full max-w-lg p-6 sm:p-8 shadow-2xl shadow-black/40`}>
+          <div className="flex items-start gap-4">
+            <div className="w-12 h-12 rounded-2xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0">
+              <Lock className="w-6 h-6" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-rose-300">
+                {suspended ? 'Account suspended' : 'Subscription expired'}
+              </p>
+              <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-white">Renewal required</h1>
+              {biz && <p className="text-sm font-semibold text-slate-200 mt-0.5 break-words">{biz}</p>}
+            </div>
+          </div>
+
+          <p className="mt-4 text-sm text-slate-300 leading-relaxed">
+            {lockout.message || 'Your subscription needs to be renewed to continue using NexusPOS.'}
+          </p>
+
+          <div className="mt-5 rounded-2xl bg-slate-950 border border-slate-800 divide-y divide-slate-800">
+            <div className="px-4 py-3 text-xs font-semibold text-slate-400">Pay by Mobile Money</div>
+            {[
+              { key: 'number', label: 'MoMo number', value: lockout.momo_number, copy: true, mono: true },
+              { key: 'name', label: 'Account name', value: lockout.momo_name },
+              { key: 'rate', label: 'Monthly rate', value: formatGHS(lockout.monthly_price_ghs), strong: true },
+              { key: 'ref', label: 'Reference', value: reference },
+            ].map((row) => (
+              <div key={row.key} className="px-4 py-3 flex items-center justify-between gap-3">
+                <span className="text-sm text-slate-400 shrink-0">{row.label}</span>
+                <span className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`text-sm text-right break-words min-w-0 ${row.mono ? 'font-mono' : ''} ${
+                      row.strong ? 'text-lg font-extrabold text-emerald-400' : 'font-semibold text-white'
+                    }`}
+                  >
+                    {row.value || '—'}
+                  </span>
+                  {row.copy && row.value && (
+                    <button
+                      type="button"
+                      onClick={() => copyText(row.key, row.value)}
+                      aria-label={`Copy ${row.label}`}
+                      className="shrink-0 inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-300"
+                    >
+                      <Copy className="w-3.5 h-3.5" /> {copied === row.key ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <p className="mt-3 text-xs text-slate-500">
+            Use the business name as the payment reference so your payment can be matched quickly.
+          </p>
+
+          <div className="mt-5 space-y-2.5">
+            {waLink && (
+              <a href={waLink} target="_blank" rel="noopener noreferrer" className={`${btnPrimary} w-full`}>
+                <MessageCircle className="w-4 h-4" /> Confirm payment on WhatsApp
+              </a>
+            )}
+            <button type="button" onClick={handleLogout} className={`${btnGhost} w-full min-h-11`}>
+              <LogOut className="w-4 h-4" /> Back to login / Sign out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ================= SIGN IN ================= */
   if (!token || !currentUser) {
-    const isOnboard = authMode === 'onboard';
     return (
       <div className="min-h-dvh bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
         <div className={`${card} w-full max-w-md p-6 sm:p-8 shadow-2xl shadow-black/40`}>
@@ -764,44 +1048,8 @@ export default function App() {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-1 p-1 bg-slate-950 rounded-xl border border-slate-800 mb-6">
-            {[
-              { id: 'login', label: 'Staff sign in' },
-              { id: 'onboard', label: 'Onboard Business' },
-            ].map((m) => (
-              <button
-                key={m.id}
-                type="button"
-                onClick={() => {
-                  setAuthMode(m.id);
-                  setAuthError('');
-                  setAuthSuccess('');
-                }}
-                className={`py-2.5 text-xs sm:text-sm font-semibold rounded-lg transition ${
-                  authMode === m.id ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {m.label}
-              </button>
-            ))}
-          </div>
-
-          {isOnboard && (
-            <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-              Register a new business and its first admin account. You need the onboarding key supplied by the
-              platform vendor.
-            </p>
-          )}
-
-          {authSuccess && (
-            <div
-              role="status"
-              className="mb-4 p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-sm flex items-start gap-2"
-            >
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
-              <span>{authSuccess}</span>
-            </div>
-          )}
+          <h2 className="text-lg font-bold text-white">Staff & Owner Sign In</h2>
+          <p className="text-sm text-slate-400 mt-0.5 mb-5">Use the username and password given to you.</p>
 
           {authError && (
             <div className="mb-4 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
@@ -811,41 +1059,7 @@ export default function App() {
           )}
 
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {isOnboard && (
-              <>
-                <Field label="Vendor Onboarding Key">
-                  <input
-                    type="password"
-                    required
-                    autoComplete="off"
-                    value={authForm.platform_key}
-                    onChange={(e) => setAuthForm({ ...authForm, platform_key: e.target.value })}
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label="Business / Enterprise Name">
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Kwame Electronics Ltd"
-                    value={authForm.business_name}
-                    onChange={(e) => setAuthForm({ ...authForm, business_name: e.target.value })}
-                    className={inputCls}
-                  />
-                </Field>
-                <Field label="Owner Full Name">
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Kwame Mensah"
-                    value={authForm.owner_full_name}
-                    onChange={(e) => setAuthForm({ ...authForm, owner_full_name: e.target.value })}
-                    className={inputCls}
-                  />
-                </Field>
-              </>
-            )}
-            <Field label={isOnboard ? 'Admin Username' : 'Username'}>
+            <Field label="Username">
               <input
                 type="text"
                 required
@@ -856,13 +1070,11 @@ export default function App() {
                 className={inputCls}
               />
             </Field>
-            <Field label={isOnboard ? 'Admin Password' : 'Password'}>
+            <Field label="Password">
               <input
                 type="password"
                 required
-                minLength={6}
-                autoComplete={isOnboard ? 'new-password' : 'current-password'}
-                placeholder="At least 6 characters"
+                autoComplete="current-password"
                 value={authForm.password}
                 onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
                 className={inputCls}
@@ -870,25 +1082,42 @@ export default function App() {
             </Field>
             <button type="submit" disabled={authLoading} className={`${btnPrimary} w-full`}>
               <Lock className="w-4 h-4" />
-              {authLoading
-                ? isOnboard
-                  ? 'Registering…'
-                  : 'Signing in…'
-                : isOnboard
-                ? 'Register business'
-                : 'Sign in'}
+              {authLoading ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
+
+          <p className="mt-6 pt-5 border-t border-slate-800 text-xs text-slate-500 text-center">
+            Need an account for your shop? Contact NexusPOS Platform Support
+          </p>
         </div>
       </div>
     );
   }
 
   /* ================= SIGNED-IN SHELL ================= */
+  const isSuper = currentUser.role === 'super_admin';
   const isAdmin = currentUser.role === 'admin';
   const activeShop = shops.find((s) => s.id === selectedShopId);
 
-  const navItems = isAdmin
+  // Days left, kept current between logins (server value minus time since login)
+  const liveDays =
+    !isSuper && daysRemaining !== null && daysRemaining !== undefined
+      ? Math.ceil(daysRemaining - (Date.now() - daysStamp) / 86400000)
+      : null;
+
+  const orgStats = {
+    total: orgs.length,
+    active: orgs.filter((o) => o.is_active && o.days_remaining > 0).length,
+    expiring: orgs.filter((o) => o.is_active && o.days_remaining > 0 && o.days_remaining <= 5).length,
+    locked: orgs.filter((o) => !o.is_active || o.days_remaining <= 0).length,
+  };
+
+  const navItems = isSuper
+    ? [
+        { id: 'orgs', icon: Building2 },
+        { id: 'billing', icon: Settings },
+      ]
+    : isAdmin
     ? [
         { id: 'pos', icon: ShoppingCart },
         { id: 'zreport', icon: ClipboardCheck },
@@ -1191,11 +1420,11 @@ export default function App() {
         <div className="pt-4 mt-4 border-t border-slate-800 space-y-3 shrink-0">
           <div className="px-2 flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-slate-800 flex items-center justify-center text-emerald-400">
-              {isAdmin ? <ShieldCheck className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
+              {isAdmin || isSuper ? <ShieldCheck className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
             </div>
             <div className="min-w-0">
               <div className="text-sm font-semibold text-white truncate">{currentUser.full_name}</div>
-              <div className="text-[11px] text-slate-400 capitalize">{currentUser.role}</div>
+              <div className="text-[11px] text-slate-400 capitalize">{currentUser.role.replace('_', ' ')}</div>
             </div>
           </div>
           <button onClick={handleLogout} className={`${btnGhost} w-full hover:text-rose-300`}>
@@ -1222,11 +1451,15 @@ export default function App() {
           <div className="min-w-0 flex-1">
             <div className="text-sm sm:text-base font-bold text-white truncate">{TAB_TITLES[activeTab]}</div>
             <div className="text-[11px] sm:text-xs text-slate-500 truncate">
-              {activeShop ? `${activeShop.name} · ${activeShop.location}` : 'No branch selected'}
+              {isSuper
+                ? 'Platform owner console'
+                : activeShop
+                ? `${activeShop.name} · ${activeShop.location}`
+                : 'No branch selected'}
             </div>
           </div>
 
-          {isAdmin ? (
+          {isSuper ? null : isAdmin ? (
             shops.length > 0 && (
               <div className="flex items-center gap-2 shrink-0">
                 <Store className="w-4 h-4 text-slate-500 hidden sm:block" />
@@ -1253,13 +1486,236 @@ export default function App() {
           )}
         </header>
 
+        {/* Subscription countdown reminder (admins & cashiers) */}
+        {liveDays !== null && liveDays <= 5 && (
+          <div
+            role="alert"
+            className={`shrink-0 px-3 sm:px-6 py-3 border-b flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-4 text-sm ${
+              liveDays <= 0
+                ? 'bg-rose-500/15 border-rose-500/40 text-rose-100'
+                : 'bg-amber-400/15 border-amber-400/40 text-amber-100'
+            }`}
+          >
+            <div className="flex items-start gap-2.5 flex-1 min-w-0">
+              {liveDays <= 0 ? (
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-rose-300" />
+              ) : (
+                <Clock className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+              )}
+              <p className="leading-snug">
+                {liveDays <= 0
+                  ? `Grace Period Active: Subscription expired! Pay via MoMo (${billing?.momo_number || '—'} - ${
+                      billing?.momo_name || '—'
+                    }) immediately to avoid automatic lockout.`
+                  : `Reminder: Your subscription expires in ${liveDays} day(s). Send ${formatGHS(
+                      billing?.monthly_price_ghs
+                    )} to ${billing?.momo_number || '—'} (${billing?.momo_name || '—'}) to renew.`}
+              </p>
+            </div>
+            {billing?.support_whatsapp && (
+              <a
+                href={buildWhatsAppLink(
+                  billing.support_whatsapp,
+                  renewalMessage(businessName, billing.momo_number, billing.momo_name, billing.monthly_price_ghs)
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`${btnGhost} shrink-0 self-start sm:self-auto`}
+              >
+                <MessageCircle className="w-4 h-4" /> Renew on WhatsApp
+              </a>
+            )}
+          </div>
+        )}
+
         {/* Main content */}
         <main className="flex-1 overflow-y-auto thin-scroll p-3 sm:p-6">
-          {shops.length === 0 && (
+          {!isSuper && shops.length === 0 && (
             <div className="mb-4 px-4 py-3 rounded-xl bg-amber-400/10 border border-amber-400/30 text-amber-200 text-sm">
               {isAdmin
                 ? 'No branches yet. Open Branch Stores and create your first shop to start selling.'
                 : 'No branch is assigned to your account. Ask the owner to assign one.'}
+            </div>
+          )}
+
+          {/* ===== SUPER ADMIN: CLIENT ORGANIZATIONS ===== */}
+          {activeTab === 'orgs' && isSuper && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle title="Client Organizations" sub="Every business on the platform, with plan and subscription status">
+                <button onClick={loadOrgs} disabled={orgsLoading} className={btnGhost}>
+                  <RefreshCw className={`w-4 h-4 ${orgsLoading ? 'animate-spin' : ''}`} /> Refresh
+                </button>
+                <button
+                  onClick={() => {
+                    setOnboardError('');
+                    setOnboardForm(EMPTY_ONBOARD);
+                    setOnboardOpen(true);
+                  }}
+                  className={btnPrimary}
+                >
+                  <Plus className="w-4 h-4" /> Onboard client
+                </button>
+              </PageTitle>
+
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <Stat label="Total organizations" value={orgStats.total} />
+                <Stat label="Active businesses" value={orgStats.active} tone="ok" />
+                <Stat label="Expiring soon" value={orgStats.expiring} tone="warn" hint="5 days or fewer left" />
+                <Stat label="Locked / expired" value={orgStats.locked} tone="danger" />
+              </div>
+
+              <TableWrap minWidth="min-w-[1000px]">
+                <thead className="bg-slate-950/60 text-slate-400 text-xs">
+                  <tr>
+                    <th className={thCls}>Business</th>
+                    <th className={thCls}>Plan & branches</th>
+                    <th className={thCls}>Staff</th>
+                    <th className={thCls}>Subscription</th>
+                    <th className={thCls}>Status</th>
+                    <th className={`${thCls} text-right`}>Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800">
+                  {orgs.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                        {orgsLoading ? 'Loading organizations…' : 'No clients yet. Use Onboard client to add the first one.'}
+                      </td>
+                    </tr>
+                  )}
+                  {orgs.map((org) => {
+                    const badge = orgBadge(org.days_remaining);
+                    return (
+                      <tr key={org.id}>
+                        <td className={tdCls}>
+                          <div className="font-semibold text-white">{org.business_name}</div>
+                          <div className="text-xs text-slate-500 font-mono">{org.owner_phone || '—'}</div>
+                        </td>
+                        <td className={tdCls}>
+                          <div className="font-semibold text-slate-200">{org.plan_name}</div>
+                          <div className="text-xs text-slate-500">
+                            {org.shop_count} / {org.max_shops} branch{org.max_shops === 1 ? '' : 'es'}
+                          </div>
+                        </td>
+                        <td className={`${tdCls} font-semibold`}>{org.user_count}</td>
+                        <td className={tdCls}>
+                          <div className="text-xs text-slate-400 mb-1">{formatDate(org.subscription_expires_at)}</div>
+                          <Pill tone={badge.tone}>{badge.label}</Pill>
+                        </td>
+                        <td className={tdCls}>
+                          <Pill tone={org.is_active ? 'ok' : 'danger'}>{org.is_active ? 'Active' : 'Locked'}</Pill>
+                        </td>
+                        <td className={`${tdCls} text-right`}>
+                          <div className="inline-flex items-center justify-end gap-2">
+                            <button
+                              onClick={() => {
+                                setExtendError('');
+                                setExtendModal({ org, preset: '30', custom: '', max_shops: '' });
+                              }}
+                              className={`${btnGhost} text-emerald-300`}
+                            >
+                              <RefreshCw className="w-3.5 h-3.5" /> Extend
+                            </button>
+                            <button
+                              onClick={() => handleToggleOrg(org)}
+                              className={`${btnGhost} ${
+                                org.is_active ? 'text-rose-300 hover:bg-rose-500/15' : 'text-emerald-300'
+                              }`}
+                            >
+                              <Lock className="w-3.5 h-3.5" /> {org.is_active ? 'Lock' : 'Unlock'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </TableWrap>
+            </div>
+          )}
+
+          {/* ===== SUPER ADMIN: PLATFORM BILLING SETTINGS ===== */}
+          {activeTab === 'billing' && isSuper && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle
+                title="Platform Billing Settings"
+                sub="Shown to every client on the renewal screen and in reminder banners"
+              />
+
+              {!settingsForm ? (
+                <div className={`${card} p-10 text-center text-sm text-slate-400`}>
+                  Loading billing settings…
+                  <div className="mt-3">
+                    <button onClick={loadPlatformSettings} className={btnGhost}>
+                      <RefreshCw className="w-4 h-4" /> Retry
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={handleSaveSettings} className={`${card} p-4 sm:p-6 grid grid-cols-1 sm:grid-cols-2 gap-4 max-w-3xl`}>
+                  <Field label="MoMo number (MTN MoMo / Telecel Cash)">
+                    <input
+                      type="text"
+                      required
+                      inputMode="tel"
+                      value={settingsForm.momo_number}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, momo_number: e.target.value })}
+                      className={`${inputCls} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Registered MoMo account name">
+                    <input
+                      type="text"
+                      required
+                      value={settingsForm.momo_name}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, momo_name: e.target.value })}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Support WhatsApp (international format, no +)">
+                    <input
+                      type="text"
+                      required
+                      inputMode="numeric"
+                      placeholder="233240000000"
+                      value={settingsForm.support_whatsapp}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, support_whatsapp: e.target.value })}
+                      className={`${inputCls} font-mono`}
+                    />
+                  </Field>
+                  <Field label="Monthly price (GH₵)">
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      step="0.01"
+                      inputMode="decimal"
+                      value={settingsForm.monthly_price_ghs}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, monthly_price_ghs: e.target.value })}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="Grace period (days after expiry before lockout)" className="sm:col-span-2">
+                    <input
+                      type="number"
+                      required
+                      min="0"
+                      inputMode="numeric"
+                      value={settingsForm.grace_period_days}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, grace_period_days: e.target.value })}
+                      className={`${inputCls} sm:max-w-xs`}
+                    />
+                  </Field>
+                  <div className="sm:col-span-2 flex flex-wrap items-center gap-3 pt-1">
+                    <button type="submit" disabled={settingsSaving} className={btnPrimary}>
+                      {settingsSaving ? 'Saving…' : 'Save billing settings'}
+                    </button>
+                    <button type="button" onClick={loadPlatformSettings} className={btnGhost}>
+                      Discard changes
+                    </button>
+                  </div>
+                </form>
+              )}
             </div>
           )}
 
@@ -1985,6 +2441,233 @@ export default function App() {
               <button type="submit" className={`${btnPrimary} w-full`}>
                 Save inventory update
               </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Super admin: onboard new client */}
+      {onboardOpen && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`${card} w-full sm:max-w-2xl p-5 sm:p-6 space-y-4 rounded-b-none sm:rounded-b-2xl max-h-[92dvh] overflow-y-auto pb-[calc(1.25rem+env(safe-area-inset-bottom))]`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Onboard new client"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="font-bold text-white">Onboard new client</h3>
+              <button onClick={() => setOnboardOpen(false)} aria-label="Close" className="p-1 text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {onboardError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{onboardError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleOnboardOrg} className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <Field label="Business name">
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Kwame Electronics Ltd"
+                  value={onboardForm.business_name}
+                  onChange={(e) => setOnboardForm({ ...onboardForm, business_name: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Owner phone">
+                <input
+                  type="tel"
+                  required
+                  inputMode="tel"
+                  value={onboardForm.owner_phone}
+                  onChange={(e) => setOnboardForm({ ...onboardForm, owner_phone: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Plan name">
+                <input
+                  type="text"
+                  list="plan-options"
+                  required
+                  value={onboardForm.plan_name}
+                  onChange={(e) => setOnboardForm({ ...onboardForm, plan_name: e.target.value })}
+                  className={inputCls}
+                />
+                <datalist id="plan-options">
+                  <option value="Standard" />
+                  <option value="Multi-Branch Pro" />
+                </datalist>
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label="Max branches">
+                  <input
+                    type="number"
+                    min="1"
+                    inputMode="numeric"
+                    required
+                    value={onboardForm.max_shops}
+                    onChange={(e) => setOnboardForm({ ...onboardForm, max_shops: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Initial days">
+                  <input
+                    type="number"
+                    min="1"
+                    inputMode="numeric"
+                    required
+                    value={onboardForm.initial_days}
+                    onChange={(e) => setOnboardForm({ ...onboardForm, initial_days: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+              <Field label="Owner full name" className="sm:col-span-2">
+                <input
+                  type="text"
+                  required
+                  value={onboardForm.owner_full_name}
+                  onChange={(e) => setOnboardForm({ ...onboardForm, owner_full_name: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Admin username">
+                <input
+                  type="text"
+                  required
+                  autoCapitalize="none"
+                  autoComplete="off"
+                  value={onboardForm.username}
+                  onChange={(e) => setOnboardForm({ ...onboardForm, username: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Admin password">
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  autoComplete="new-password"
+                  placeholder="At least 6 characters"
+                  value={onboardForm.password}
+                  onChange={(e) => setOnboardForm({ ...onboardForm, password: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <div className="sm:col-span-2 grid grid-cols-2 gap-2 pt-1">
+                <button type="button" onClick={() => setOnboardOpen(false)} className={`${btnGhost} min-h-11`}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={onboardSaving} className={btnPrimary}>
+                  {onboardSaving ? 'Creating…' : 'Create client'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Super admin: extend / renew subscription */}
+      {extendModal && (
+        <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div
+            className={`${card} w-full sm:max-w-md p-5 sm:p-6 space-y-4 rounded-b-none sm:rounded-b-2xl max-h-[92dvh] overflow-y-auto pb-[calc(1.25rem+env(safe-area-inset-bottom))]`}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Extend subscription"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h3 className="font-bold text-white">Extend subscription</h3>
+                <p className="text-sm text-slate-400 mt-0.5 break-words">
+                  {extendModal.org.business_name} · expires {formatDate(extendModal.org.subscription_expires_at)}
+                </p>
+              </div>
+              <button onClick={() => setExtendModal(null)} aria-label="Close" className="p-1 text-slate-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {extendError && (
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{extendError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleExtendSubmit} className="space-y-4">
+              <div>
+                <div className="text-xs font-medium text-slate-400 mb-1.5">Add time</div>
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    { id: '30', label: '30 days' },
+                    { id: '90', label: '90 days' },
+                    { id: '365', label: '1 year' },
+                    { id: 'custom', label: 'Custom' },
+                  ].map((o) => (
+                    <button
+                      key={o.id}
+                      type="button"
+                      aria-pressed={extendModal.preset === o.id}
+                      onClick={() => setExtendModal({ ...extendModal, preset: o.id })}
+                      className={`min-h-11 px-1 rounded-xl border text-xs sm:text-sm font-semibold transition ${
+                        extendModal.preset === o.id
+                          ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:border-slate-700'
+                      }`}
+                    >
+                      {o.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {extendModal.preset === 'custom' && (
+                <Field label="Number of days">
+                  <input
+                    type="number"
+                    min="1"
+                    inputMode="numeric"
+                    required
+                    autoFocus
+                    value={extendModal.custom}
+                    onChange={(e) => setExtendModal({ ...extendModal, custom: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+              )}
+
+              <Field label={`Branch limit (optional, now ${extendModal.org.max_shops})`}>
+                <input
+                  type="number"
+                  min="1"
+                  inputMode="numeric"
+                  placeholder="Leave blank to keep"
+                  value={extendModal.max_shops}
+                  onChange={(e) => setExtendModal({ ...extendModal, max_shops: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+
+              <p className="text-xs text-slate-500 leading-relaxed">
+                If the subscription is still running, the days are added to what's left. If it has already expired,
+                the new period starts today. The account is also unlocked.
+              </p>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" onClick={() => setExtendModal(null)} className={`${btnGhost} min-h-11`}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={extendSaving} className={btnPrimary}>
+                  {extendSaving ? 'Extending…' : 'Extend'}
+                </button>
+              </div>
             </form>
           </div>
         </div>
