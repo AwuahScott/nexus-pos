@@ -8,6 +8,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     database_url: str = Field(default=...)
     secret_key: str = Field(default=...)
+    platform_admin_key: str = Field(default=...)
     algorithm: str = "HS256"
     access_token_expire_minutes: int = 720  # 12-hour shop shift
 

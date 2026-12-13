@@ -13,21 +13,53 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.database import Base
 
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    business_name: Mapped[str] = mapped_column(String(150), unique=True, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc), nullable=False
+    )
+
+    shops: Mapped[list["Shop"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    users: Mapped[list["User"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    organization_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    username: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
+    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(20), default="cashier", nullable=False)  # "admin" or "cashier"
+    shop_id: Mapped[int | None] = mapped_column(ForeignKey("shops.id", ondelete="SET NULL"), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(back_populates="users")
 
 class Shop(Base):
     __tablename__ = "shops"
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
-    name: Mapped[str] = mapped_column(String(120), unique=True, nullable=False)
+    organization_id: Mapped[int] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
     location: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="Active", nullable=False)
 
-    # Relationships
-    products: Mapped[list["Product"]] = relationship(
-        back_populates="shop", cascade="all, delete-orphan"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_org_shop_name"),
     )
-    sales: Mapped[list["Sale"]] = relationship(back_populates="shop")
 
+    organization: Mapped["Organization"] = relationship(back_populates="shops")
+    products: Mapped[list["Product"]] = relationship(back_populates="shop", cascade="all, delete-orphan")
+    sales: Mapped[list["Sale"]] = relationship(back_populates="shop")
 
 class Product(Base):
     __tablename__ = "products"
@@ -41,7 +73,6 @@ class Product(Base):
     stock_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     min_stock: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
 
-    # Database-level guarantees
     __table_args__ = (
         UniqueConstraint("shop_id", "sku", name="uq_shop_sku"),
         CheckConstraint("stock_qty >= 0", name="ck_product_stock_non_negative"),
@@ -49,7 +80,6 @@ class Product(Base):
     )
 
     shop: Mapped["Shop"] = relationship(back_populates="products")
-
 
 class Sale(Base):
     __tablename__ = "sales"
@@ -64,10 +94,7 @@ class Sale(Base):
     )
 
     shop: Mapped["Shop"] = relationship(back_populates="sales")
-    items: Mapped[list["SaleItem"]] = relationship(
-        back_populates="sale", cascade="all, delete-orphan"
-    )
-
+    items: Mapped[list["SaleItem"]] = relationship(back_populates="sale", cascade="all, delete-orphan")
 
 class SaleItem(Base):
     __tablename__ = "sale_items"
@@ -84,15 +111,3 @@ class SaleItem(Base):
     )
 
     sale: Mapped["Sale"] = relationship(back_populates="items")
-
-
-class User(Base):
-    __tablename__ = "users"
-
-    id: Mapped[int] = mapped_column(primary_key=True, index=True)
-    full_name: Mapped[str] = mapped_column(String(120), nullable=False)
-    username: Mapped[str] = mapped_column(String(60), unique=True, index=True, nullable=False)
-    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
-    role: Mapped[str] = mapped_column(String(20), default="cashier", nullable=False)  # "admin" or "cashier"
-    shop_id: Mapped[int | None] = mapped_column(ForeignKey("shops.id", ondelete="SET NULL"), nullable=True)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

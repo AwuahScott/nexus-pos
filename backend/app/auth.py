@@ -5,7 +5,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from pwdlib import PasswordHash
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import settings
 from app.database import get_db
@@ -43,9 +43,19 @@ def get_current_user(
     except jwt.PyJWTError:
         raise credentials_exception
 
-    user = db.scalars(select(models.User).where(models.User.username == username)).first()
+    user = db.scalars(
+        select(models.User)
+        .options(selectinload(models.User.organization))
+        .where(models.User.username == username)
+    ).first()
+
     if not user or not user.is_active:
         raise credentials_exception
+    if not user.organization or not user.organization.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Business subscription inactive. Contact platform support.",
+        )
     return user
 
 def require_admin(current_user: Annotated[models.User, Depends(get_current_user)]) -> models.User:
