@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime,date
 from decimal import Decimal
 from typing import List
 from pydantic import BaseModel, Field, ConfigDict
@@ -99,6 +99,10 @@ class ProductCreate(BaseModel):
     price: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2)
     stock_qty: int = Field(..., ge=0)
     min_stock: int = Field(default=5, ge=0)
+    discount_percent: Decimal = Field(default=Decimal("0.00"), ge=0, le=100, max_digits=5, decimal_places=2)
+    promo_expires_at: datetime | None = None
+    expiry_date: date | None = None
+
 
 class ProductUpdate(BaseModel):
     sku: str = Field(..., min_length=2, max_length=50)
@@ -107,6 +111,10 @@ class ProductUpdate(BaseModel):
     price: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2)
     stock_qty: int = Field(..., ge=0)
     min_stock: int = Field(default=5, ge=0)
+    discount_percent: Decimal = Field(default=Decimal("0.00"), ge=0, le=100, max_digits=5, decimal_places=2)
+    promo_expires_at: datetime | None = None
+    expiry_date: date | None = None
+
 
 class ProductRestock(BaseModel):
     add_qty: int = Field(..., ge=0)
@@ -114,6 +122,7 @@ class ProductRestock(BaseModel):
 
 class ProductOut(ProductCreate):
     id: int
+    effective_price: Decimal = Decimal("0.00")
     model_config = ConfigDict(from_attributes=True)
 
 # --- SALE & CHECKOUT SCHEMAS ---
@@ -132,6 +141,7 @@ class SaleItemOut(BaseModel):
     product_name: str
     quantity: int
     unit_price: Decimal
+    discount_amount: Decimal
     model_config = ConfigDict(from_attributes=True)
 
 class SaleOut(BaseModel):
@@ -143,6 +153,40 @@ class SaleOut(BaseModel):
     created_at: datetime
     items: List[SaleItemOut]
     model_config = ConfigDict(from_attributes=True)
+
+# --- RETAIL INTELLIGENCE & ML SCHEMAS ---
+class RestockRecommendation(BaseModel):
+    product_id: int
+    sku: str
+    name: str
+    category: str
+    current_stock: int
+    daily_velocity: float
+    days_until_stockout: float | None
+    suggested_reorder_qty: int
+    urgency: str  # "CRITICAL", "WARNING", "HEALTHY"
+
+class ExpiryAlertItem(BaseModel):
+    product_id: int
+    sku: str
+    name: str
+    stock_qty: int
+    expiry_date: date
+    days_to_expiry: int
+    current_discount: Decimal
+    suggested_markdown_percent: Decimal
+
+class BasketPairRecommendation(BaseModel):
+    item_a: str
+    item_b: str
+    co_occurrence_count: int
+    confidence_percent: float
+    lift_score: float
+
+class RetailInsightsResponse(BaseModel):
+    restock_recommendations: List[RestockRecommendation]
+    expiry_alerts: List[ExpiryAlertItem]
+    market_basket_pairs: List[BasketPairRecommendation]
 
 # --- ANALYTICS & SHIFT CLOSING SCHEMAS ---
 class AnalyticsSummary(BaseModel):

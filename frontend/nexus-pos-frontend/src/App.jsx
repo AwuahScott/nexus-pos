@@ -33,6 +33,8 @@ import {
   Clock,
   Copy,
   Key,
+  Sparkles,
+  WifiOff,
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -92,6 +94,60 @@ const toSettingsForm = (d) => ({
   monthly_price_ghs: String(d?.monthly_price_ghs ?? ''),
   grace_period_days: String(d?.grace_period_days ?? ''),
 });
+
+const httpError = (message, status) => Object.assign(new Error(message), { status });
+
+// fetch() rejects with a TypeError when there is no connection
+const isNetworkError = (err) => err instanceof TypeError || !navigator.onLine;
+
+const OFFLINE_QUEUE_KEY = 'nexus_offline_sales_queue';
+const productsCacheKey = (shopId) => `nexus_cached_products_${shopId}`;
+
+// Promo-aware pricing. effective_price comes from the backend; we also honour promo_expires_at
+// so a cached product stops showing its promo once the promo has ended.
+const promoEnded = (p) => !!p.promo_expires_at && Date.parse(p.promo_expires_at) <= Date.now();
+const effPrice = (p) => {
+  const base = Number(p.price) || 0;
+  if (p.effective_price == null || promoEnded(p)) return base;
+  const e = Number(p.effective_price);
+  return Number.isFinite(e) ? e : base;
+};
+const hasPromo = (p) => effPrice(p) < (Number(p.price) || 0) - 0.0001;
+const promoPct = (p) => {
+  const d = Number(p.discount_percent);
+  if (d > 0) return Number(d.toFixed(2));
+  const base = Number(p.price) || 0;
+  return base > 0 ? Math.round((1 - effPrice(p) / base) * 100) : 0;
+};
+
+const toLocalInput = (iso) => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+};
+
+const promoPayload = (f) => ({
+  discount_percent: Number(f.discount_percent) || 0,
+  promo_expires_at: f.promo_expires_at ? new Date(f.promo_expires_at).toISOString() : null,
+  expiry_date: f.expiry_date || null,
+});
+
+const expiryDays = (dateStr) => Math.ceil((new Date(`${dateStr}T23:59:59`).getTime() - Date.now()) / 86400000);
+
+// Show stock as the cashier expects it: server stock minus sales still waiting to sync
+const withPendingDeductions = (list, shopId) => {
+  const pending = (readJSON(OFFLINE_QUEUE_KEY) || []).filter((e) => e.payload?.shop_id === shopId && !e.error);
+  if (pending.length === 0) return list;
+  const sold = {};
+  pending.forEach((e) =>
+    e.payload.items.forEach((i) => {
+      sold[i.product_id] = (sold[i.product_id] || 0) + i.quantity;
+    })
+  );
+  return list.map((pr) => (sold[pr.id] ? { ...pr, stock_qty: Math.max(0, pr.stock_qty - sold[pr.id]) } : pr));
+};
 
 const orgBadge = (days) => {
   if (days > 5) return { tone: 'ok', label: `${days} days left` };
@@ -193,6 +249,7 @@ const PAYMENT_METHODS = [
 ];
 
 const TAB_TITLES = {
+  insights: 'AI Retail Insights',
   orgs: 'Client Organizations',
   billing: 'Platform Billing Settings',
   pos: 'POS Terminal',
@@ -243,6 +300,19 @@ export default function App() {
   const [pwModal, setPwModal] = useState(null); // { mode, target, current_password, new_password, confirm }
   const [pwError, setPwError] = useState('');
   const [pwSaving, setPwSaving] = useState(false);
+
+  // AI Retail Insights
+  const [insights, setInsights] = useState(null);
+  const [insightsLoading, setInsightsLoading] = useState(false);
+  const [insightsError, setInsightsError] = useState('');
+  const [markdownBusy, setMarkdownBusy] = useState(null);
+
+  // Offline-first
+  const [isOnline, setIsOnline] = useState(() => navigator.onLine);
+  const [offlineQueue, setOfflineQueue] = useState(() => readJSON(OFFLINE_QUEUE_KEY) || []);
+  const [syncing, setSyncing] = useState(false);
+  const syncingRef = useRef(false);
+  const shopRef = useRef(null);
   const [authLoading, setAuthLoading] = useState(false);
 
   // Navigation & layout
@@ -283,6 +353,9 @@ export default function App() {
     price: '',
     stock_qty: '',
     min_stock: 5,
+    discount_percent: '0',
+    promo_expires_at: '',
+    expiry_date: '',
   });
   const [restockModal, setRestockModal] = useState(null);
   const [editModal, setEditModal] = useState(null); // { id, sku, name, category, price, stock_qty, min_stock }
@@ -305,6 +378,8 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
+  shopRef.current = selectedShopId;
+
   const apiFetch = async (path, options = {}) => {
     const headers = { ...(options.headers || {}) };
     if (token) headers['Authorization'] = `Bearer ${token}`;
@@ -314,15 +389,15 @@ export default function App() {
     const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
     if (res.status === 401) {
       handleLogout();
-      throw new Error('Session expired. Please sign in again.');
+      throw httpError('Session expired. Please sign in again.', 401);
     }
     const data = await res.json().catch(() => ({}));
     // Subscription expired / account suspended mid-session -> full-screen renewal card
     if (res.status === 403 && isLockDetail(data.detail)) {
       setLockout(data.detail);
-      throw new Error(data.detail.message || 'Subscription renewal required.');
+      throw httpError(data.detail.message || 'Subscription renewal required.', 403);
     }
-    if (!res.ok) throw new Error(errorMessage(data, 'Request failed'));
+    if (!res.ok) throw httpError(errorMessage(data, 'Request failed'), res.status);
     return data;
   };
 
@@ -441,6 +516,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, selectedShopId, token]);
 
+  // Load AI insights whenever that tab is opened or the branch changes
+  useEffect(() => {
+    if (!token || !selectedShopId || activeTab !== 'insights' || currentUser?.role !== 'admin') return;
+    setInsights(null);
+    loadInsights(selectedShopId);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, selectedShopId, token]);
+
   const loadInitialData = async () => {
     // The platform owner has no shops or products: load the console data instead
     if (currentUser?.role === 'super_admin') {
@@ -449,9 +532,16 @@ export default function App() {
       loadPlatformSettings();
       return;
     }
+    // Cashiers always work in their own branch, even if the shop list can't load
+    if (currentUser?.role === 'cashier' && currentUser.shop_id) setSelectedShopId(currentUser.shop_id);
     try {
       const shopData = await apiFetch('/shops');
       setShops(shopData);
+      try {
+        localStorage.setItem('nexus_cached_shops', JSON.stringify(shopData));
+      } catch {
+        /* storage full or unavailable */
+      }
       if (currentUser?.role === 'cashier') {
         setSelectedShopId(currentUser.shop_id || null);
       } else if (shopData.length > 0) {
@@ -461,22 +551,51 @@ export default function App() {
         setUsersList(await apiFetch('/users'));
       }
     } catch (err) {
+      if (isNetworkError(err)) {
+        // Offline: fall back to the branch list saved on this device
+        const cachedShops = readJSON('nexus_cached_shops');
+        if (Array.isArray(cachedShops) && cachedShops.length > 0) {
+          setShops(cachedShops);
+          if (currentUser?.role === 'admin') setSelectedShopId((prev) => prev || cachedShops[0].id);
+        }
+        return;
+      }
       showToast(err.message, 'error');
     }
   };
 
   const loadBranchData = async (shopId) => {
+    // Offline (or the network drops mid-request): use the product list saved on this device
+    const loadCachedProducts = () => {
+      const cached = readJSON(productsCacheKey(shopId));
+      if (Array.isArray(cached)) setProducts(cached);
+      return Array.isArray(cached);
+    };
+    if (!navigator.onLine) {
+      loadCachedProducts();
+      return;
+    }
     try {
       const [prodData, salesData] = await Promise.all([
         apiFetch(`/products?shop_id=${shopId}`),
         apiFetch(`/sales?shop_id=${shopId}`),
       ]);
-      setProducts(prodData);
+      const visible = withPendingDeductions(prodData, shopId);
+      setProducts(visible);
       setSales(salesData);
+      try {
+        localStorage.setItem(productsCacheKey(shopId), JSON.stringify(visible));
+      } catch {
+        /* storage full or unavailable */
+      }
       if (currentUser?.role === 'admin') {
         setAnalytics(await apiFetch(`/analytics/summary?shop_id=${shopId}`));
       }
     } catch (err) {
+      if (isNetworkError(err)) {
+        if (!loadCachedProducts()) showToast('No internet and no saved products on this device yet.', 'error');
+        return;
+      }
       showToast(err.message, 'error');
     }
   };
@@ -530,7 +649,7 @@ export default function App() {
     );
   };
 
-  const cartTotal = cart.reduce((sum, item) => sum + Number(item.product.price) * item.quantity, 0);
+  const cartTotal = cart.reduce((sum, item) => sum + effPrice(item.product) * item.quantity, 0);
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const tenderedNum = tendered === '' ? null : Number(tendered);
   const changeDue = paymentMethod === 'Cash' && tenderedNum !== null ? tenderedNum - cartTotal : null;
@@ -539,15 +658,14 @@ export default function App() {
   const handleCheckout = async () => {
     if (!selectedShopId || cart.length === 0 || checkoutLoading || shortfall) return;
     setCheckoutLoading(true);
+    const payload = {
+      shop_id: selectedShopId,
+      payment_method: paymentMethod,
+      items: cart.map((c) => ({ product_id: c.product.id, quantity: c.quantity })),
+    };
     try {
-      const sale = await apiFetch('/sales', {
-        method: 'POST',
-        body: JSON.stringify({
-          shop_id: selectedShopId,
-          payment_method: paymentMethod,
-          items: cart.map((c) => ({ product_id: c.product.id, quantity: c.quantity })),
-        }),
-      });
+      if (!navigator.onLine) throw new TypeError('offline');
+      const sale = await apiFetch('/sales', { method: 'POST', body: JSON.stringify(payload) });
       setReceiptMeta({
         cashier: currentUser?.full_name,
         tendered: paymentMethod === 'Cash' ? tenderedNum : null,
@@ -559,7 +677,11 @@ export default function App() {
       showToast(`Sale completed: ${sale.receipt_number}`);
       await loadBranchData(selectedShopId);
     } catch (err) {
-      showToast(err.message, 'error');
+      if (isNetworkError(err)) {
+        queueOfflineSale(payload); // no connection: keep selling, sync later
+      } else {
+        showToast(err.message, 'error');
+      }
     } finally {
       setCheckoutLoading(false);
     }
@@ -593,6 +715,30 @@ export default function App() {
       showToast(`No item matches "${raw}" in this branch.`, 'error');
     }
   };
+
+  // Connectivity: flush the offline queue the moment the internet returns
+  useEffect(() => {
+    const onOnline = () => {
+      setIsOnline(true);
+      syncOfflineSales();
+    };
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  });
+
+  // Also retry after sign-in and every 30s (the 'online' event is unreliable on mobile networks)
+  useEffect(() => {
+    if (!token) return;
+    syncOfflineSales();
+    const id = setInterval(() => syncOfflineSales(), 30000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, currentUser?.id]);
 
   // Keyboard: F2 focus scanner, F9 charge, Esc closes drawers
   useEffect(() => {
@@ -638,9 +784,20 @@ export default function App() {
           price: Number(newProduct.price),
           stock_qty: Number(newProduct.stock_qty),
           min_stock: Number(newProduct.min_stock),
+          ...promoPayload(newProduct),
         }),
       });
-      setNewProduct({ sku: '', name: '', category: 'General', price: '', stock_qty: '', min_stock: 5 });
+      setNewProduct({
+        sku: '',
+        name: '',
+        category: 'General',
+        price: '',
+        stock_qty: '',
+        min_stock: 5,
+        discount_percent: '0',
+        promo_expires_at: '',
+        expiry_date: '',
+      });
       showToast('Product added to branch inventory.');
       loadBranchData(selectedShopId);
     } catch (err) {
@@ -871,6 +1028,171 @@ export default function App() {
     setTimeout(() => setCopied(''), 1500);
   };
 
+  /* ---------------- AI Retail Insights ---------------- */
+  const loadInsights = async (shopId) => {
+    setInsightsLoading(true);
+    setInsightsError('');
+    try {
+      setInsights(await apiFetch(`/analytics/insights?shop_id=${shopId}`));
+    } catch (err) {
+      setInsightsError(err.message);
+    } finally {
+      setInsightsLoading(false);
+    }
+  };
+
+  const handleApplyMarkdown = async (item) => {
+    if (markdownBusy) return;
+    setMarkdownBusy(item.product_id);
+    try {
+      await apiFetch(
+        `/products/${item.product_id}/apply-markdown?discount_percent=${encodeURIComponent(
+          item.suggested_markdown_percent
+        )}`,
+        { method: 'POST' }
+      );
+      showToast(`${Number(item.suggested_markdown_percent)}% markdown applied to ${item.name}.`);
+      await Promise.all([loadInsights(selectedShopId), loadBranchData(selectedShopId)]);
+    } catch (err) {
+      showToast(err.message, 'error');
+    } finally {
+      setMarkdownBusy(null);
+    }
+  };
+
+  /* ---------------- Offline-first sales queue ---------------- */
+  const persistQueue = (queue) => {
+    localStorage.setItem(OFFLINE_QUEUE_KEY, JSON.stringify(queue));
+    setOfflineQueue(queue);
+  };
+
+  const queueOfflineSale = (payload) => {
+    const now = new Date();
+    const localId = `OFFLINE-${now.getTime()}`;
+
+    // Save the sale on this device first; if that fails, keep the cart so nothing is lost
+    try {
+      persistQueue([...offlineQueue, { local_id: localId, payload, queued_at: now.toISOString() }]);
+    } catch {
+      showToast('No internet, and this device could not save the sale. Please try again.', 'error');
+      return;
+    }
+
+    // Local receipt, printable right away
+    const items = cart.map((c, i) => {
+      const base = Number(c.product.price) || 0;
+      const eff = effPrice(c.product);
+      return {
+        id: `${localId}-${i}`,
+        product_id: c.product.id,
+        product_name: c.product.name,
+        quantity: c.quantity,
+        unit_price: eff,
+        discount_amount: Math.max(0, base - eff) * c.quantity,
+      };
+    });
+    const localSale = {
+      id: localId,
+      receipt_number: localId,
+      payment_method: paymentMethod,
+      total_amount: cartTotal,
+      created_at: now.toISOString(),
+      items,
+      offline: true,
+    };
+
+    // Optimistic stock deduction, on screen and in the saved product cache
+    const updated = products.map((pr) => {
+      const line = cart.find((c) => c.product.id === pr.id);
+      return line ? { ...pr, stock_qty: Math.max(0, pr.stock_qty - line.quantity) } : pr;
+    });
+    setProducts(updated);
+    try {
+      localStorage.setItem(productsCacheKey(selectedShopId), JSON.stringify(updated));
+    } catch {
+      /* storage full or unavailable */
+    }
+
+    setReceiptMeta({
+      cashier: currentUser?.full_name,
+      tendered: paymentMethod === 'Cash' ? tenderedNum : null,
+    });
+    setCart([]);
+    setTendered('');
+    setCartOpen(false);
+    setReceiptModalSale(localSale);
+    showToast('No internet: sale saved on this device and will sync automatically.');
+  };
+
+  const syncOfflineSales = async ({ retryFailed = false } = {}) => {
+    if (syncingRef.current || !token || !navigator.onLine) return;
+    let queue = readJSON(OFFLINE_QUEUE_KEY) || [];
+    if (retryFailed) queue = queue.map(({ error, ...rest }) => rest);
+    const pending = queue.filter((e) => !e.error);
+    if (pending.length === 0) {
+      if (retryFailed) {
+        try {
+          persistQueue(queue);
+        } catch {
+          /* ignore */
+        }
+      }
+      return;
+    }
+
+    syncingRef.current = true;
+    setSyncing(true);
+    let synced = 0;
+    try {
+      for (const entry of pending) {
+        try {
+          await apiFetch('/sales', { method: 'POST', body: JSON.stringify(entry.payload) });
+          queue = queue.filter((e) => e.local_id !== entry.local_id);
+          synced += 1;
+        } catch (err) {
+          // Still offline, signed out, or locked: stop and try again later
+          if (isNetworkError(err) || err.status === 401 || err.status === 403) break;
+          // The server refused this sale (e.g. not enough stock): keep it, flag it, carry on
+          queue = queue.map((e) => (e.local_id === entry.local_id ? { ...e, error: err.message } : e));
+        }
+        try {
+          persistQueue(queue);
+        } catch {
+          /* ignore */
+        }
+      }
+    } finally {
+      syncingRef.current = false;
+      setSyncing(false);
+    }
+
+    if (synced > 0) {
+      showToast(`${synced} offline sale${synced === 1 ? '' : 's'} synced.`);
+      if (shopRef.current) loadBranchData(shopRef.current);
+    }
+    const failed = queue.filter((e) => e.error);
+    if (failed.length > 0) {
+      showToast(`${failed.length} offline sale${failed.length === 1 ? '' : 's'} could not sync: ${failed[0].error}`, 'error');
+    }
+  };
+
+  const discardFailedSales = () => {
+    const failed = offlineQueue.filter((e) => e.error);
+    if (failed.length === 0) return;
+    if (
+      !window.confirm(
+        `Discard ${failed.length} offline sale${failed.length === 1 ? '' : 's'} that the server rejected? These sales will not be recorded.`
+      )
+    ) {
+      return;
+    }
+    try {
+      persistQueue(offlineQueue.filter((e) => !e.error));
+    } catch {
+      /* ignore */
+    }
+  };
+
   const openEditModal = (p) => {
     setEditError('');
     setEditModal({
@@ -881,6 +1203,9 @@ export default function App() {
       price: String(p.price),
       stock_qty: String(p.stock_qty),
       min_stock: String(p.min_stock),
+      discount_percent: String(Number(p.discount_percent) || 0),
+      promo_expires_at: toLocalInput(p.promo_expires_at),
+      expiry_date: p.expiry_date || '',
     });
   };
 
@@ -897,6 +1222,7 @@ export default function App() {
         price: Number(editModal.price),
         stock_qty: parseInt(editModal.stock_qty, 10),
         min_stock: parseInt(editModal.min_stock, 10),
+        ...promoPayload(editModal),
       };
       const updated = await apiFetch(`/products/${editModal.id}`, {
         method: 'PUT',
@@ -1192,6 +1518,9 @@ export default function App() {
       ? Math.ceil(daysRemaining - (Date.now() - daysStamp) / 86400000)
       : null;
 
+  const pendingCount = offlineQueue.filter((e) => !e.error).length;
+  const failedCount = offlineQueue.length - pendingCount;
+
   const orgStats = {
     total: orgs.length,
     active: orgs.filter((o) => o.is_active && o.days_remaining > 0).length,
@@ -1209,6 +1538,7 @@ export default function App() {
         { id: 'pos', icon: ShoppingCart },
         { id: 'zreport', icon: ClipboardCheck },
         { id: 'analytics', icon: BarChart3 },
+        { id: 'insights', icon: Sparkles },
         { id: 'inventory', icon: Package, badge: lowStockCount },
         { id: 'sales', icon: Receipt },
         { id: 'shops', icon: Store },
@@ -1291,7 +1621,10 @@ export default function App() {
               <li key={product.id} className="px-4 sm:px-5 py-3 flex items-center gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-semibold text-white truncate">{product.name}</div>
-                  <div className="text-xs text-slate-500">{formatGHS(product.price)} each</div>
+                  <div className="text-xs text-slate-500">
+                    {hasPromo(product) && <span className="line-through mr-1.5">{formatGHS(product.price)}</span>}
+                    {formatGHS(effPrice(product))} each
+                  </div>
                 </div>
                 <div className="flex items-center gap-1">
                   <button
@@ -1311,7 +1644,7 @@ export default function App() {
                   </button>
                 </div>
                 <div className="w-[5.5rem] text-right text-sm font-bold text-white shrink-0">
-                  {formatGHS(Number(product.price) * quantity)}
+                  {formatGHS(effPrice(product) * quantity)}
                 </div>
                 <button
                   aria-label={`Remove ${product.name} from order`}
@@ -1549,6 +1882,49 @@ export default function App() {
             </div>
           </div>
 
+          {!isSuper && (offlineQueue.length > 0 || !isOnline) && (
+            <div className="flex items-center gap-2 shrink-0">
+              <span
+                title={failedCount > 0 ? offlineQueue.find((e) => e.error)?.error : undefined}
+                className="inline-flex items-center gap-1.5 px-2.5 min-h-9 rounded-full text-xs font-semibold bg-amber-400/15 text-amber-300 border border-amber-400/40"
+              >
+                {isOnline ? (
+                  <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} />
+                ) : (
+                  <WifiOff className="w-3.5 h-3.5" />
+                )}
+                {pendingCount > 0 ? (
+                  <>
+                    <span className="hidden sm:inline">
+                      {pendingCount} Offline Sale{pendingCount === 1 ? '' : 's'} Pending Sync
+                    </span>
+                    <span className="sm:hidden">{pendingCount} pending</span>
+                  </>
+                ) : failedCount > 0 ? (
+                  <span>
+                    {failedCount} failed sale{failedCount === 1 ? '' : 's'}
+                  </span>
+                ) : (
+                  <span>Offline</span>
+                )}
+              </span>
+              {offlineQueue.length > 0 && (
+                <button
+                  onClick={() => syncOfflineSales({ retryFailed: true })}
+                  disabled={syncing || !isOnline}
+                  className={`${btnGhost} min-h-9 px-2.5 text-xs`}
+                >
+                  Sync Now
+                </button>
+              )}
+              {failedCount > 0 && (
+                <button onClick={discardFailedSales} className={`${btnGhost} min-h-9 px-2.5 text-xs text-rose-300`}>
+                  Discard failed
+                </button>
+              )}
+            </div>
+          )}
+
           {isSuper ? null : isAdmin ? (
             shops.length > 0 && (
               <div className="flex items-center gap-2 shrink-0">
@@ -1625,6 +2001,234 @@ export default function App() {
               {isAdmin
                 ? 'No branches yet. Open Branch Stores and create your first shop to start selling.'
                 : 'No branch is assigned to your account. Ask the owner to assign one.'}
+            </div>
+          )}
+
+          {/* ===== AI RETAIL INSIGHTS ===== */}
+          {activeTab === 'insights' && isAdmin && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle
+                title="AI Retail Insights"
+                sub={`Demand forecast, clearance and buying patterns for ${activeShop?.name || 'this branch'}`}
+              >
+                <button
+                  onClick={() => selectedShopId && loadInsights(selectedShopId)}
+                  disabled={insightsLoading || !selectedShopId}
+                  className={btnGhost}
+                >
+                  <RefreshCw className={`w-4 h-4 ${insightsLoading ? 'animate-spin' : ''}`} /> Refresh
+                </button>
+              </PageTitle>
+
+              {insightsError && (
+                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{insightsError}</span>
+                </div>
+              )}
+
+              {!insights && !insightsError && (
+                <div className={`${card} p-10 text-center text-sm text-slate-400`}>
+                  {selectedShopId ? 'Crunching your sales data…' : 'Select a branch to see its insights.'}
+                </div>
+              )}
+
+              {insights && (
+                <>
+                  {/* Panel A: restock forecast */}
+                  <section className="space-y-3">
+                    <div>
+                      <h3 className="font-bold text-white flex items-center gap-2">
+                        <Package className="w-4 h-4 text-emerald-400" /> Smart restock & demand forecast
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Based on how fast each item has been selling recently.
+                      </p>
+                    </div>
+                    {(insights.restock_recommendations || []).length === 0 ? (
+                      <div className={`${card} p-8 text-center text-sm text-slate-400`}>
+                        No stock-outs predicted. Every item has enough cover for now.
+                      </div>
+                    ) : (
+                      <TableWrap minWidth="min-w-[820px]">
+                        <thead className="bg-slate-950/60 text-slate-400 text-xs">
+                          <tr>
+                            <th className={thCls}>Product</th>
+                            <th className={thCls}>In stock</th>
+                            <th className={thCls}>Daily sales velocity</th>
+                            <th className={thCls}>Days until stockout</th>
+                            <th className={thCls}>Urgency</th>
+                            <th className={`${thCls} text-right`}>Suggested reorder</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800">
+                          {[...insights.restock_recommendations]
+                            .sort((a, b) => {
+                              const rank = (u) => (u === 'CRITICAL' ? 0 : u === 'WARNING' ? 1 : 2);
+                              return rank(a.urgency) - rank(b.urgency) || a.days_until_stockout - b.days_until_stockout;
+                            })
+                            .map((r) => (
+                              <tr key={r.product_id}>
+                                <td className={tdCls}>
+                                  <div className="font-semibold text-white">{r.name}</div>
+                                  <div className="text-xs text-slate-500">
+                                    <span className="font-mono">{r.sku}</span> · {r.category}
+                                  </div>
+                                </td>
+                                <td className={`${tdCls} font-semibold`}>{r.current_stock}</td>
+                                <td className={tdCls}>{Number(r.daily_velocity).toFixed(1)} units/day</td>
+                                <td className={`${tdCls} font-semibold`}>
+                                  {Number(r.days_until_stockout).toFixed(1)} days
+                                </td>
+                                <td className={tdCls}>
+                                  <Pill tone={r.urgency === 'CRITICAL' ? 'danger' : r.urgency === 'WARNING' ? 'warn' : 'info'}>
+                                    {r.urgency}
+                                  </Pill>
+                                </td>
+                                <td className={`${tdCls} text-right font-extrabold text-emerald-400`}>
+                                  {r.suggested_reorder_qty} units
+                                </td>
+                              </tr>
+                            ))}
+                        </tbody>
+                      </TableWrap>
+                    )}
+                  </section>
+
+                  {/* Panel B: expiry clearance */}
+                  <section className="space-y-3">
+                    <div>
+                      <h3 className="font-bold text-white flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-amber-300" /> Expiry clearance & auto-markdowns
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">Items that expire within 45 days.</p>
+                    </div>
+                    {(() => {
+                      const expiring = (insights.expiry_alerts || [])
+                        .filter((i) => i.days_to_expiry <= 45)
+                        .sort((a, b) => a.days_to_expiry - b.days_to_expiry);
+                      if (expiring.length === 0) {
+                        return (
+                          <div className={`${card} p-8 text-center text-sm text-slate-400`}>
+                            Nothing is expiring in the next 45 days.
+                          </div>
+                        );
+                      }
+                      return (
+                        <TableWrap minWidth="min-w-[900px]">
+                          <thead className="bg-slate-950/60 text-slate-400 text-xs">
+                            <tr>
+                              <th className={thCls}>Product</th>
+                              <th className={thCls}>In stock</th>
+                              <th className={thCls}>Expiry</th>
+                              <th className={thCls}>Current discount</th>
+                              <th className={thCls}>Suggested markdown</th>
+                              <th className={`${thCls} text-right`}>Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800">
+                            {expiring.map((i) => {
+                              const expired = i.days_to_expiry <= 0;
+                              const applied = Number(i.current_discount) >= Number(i.suggested_markdown_percent);
+                              return (
+                                <tr key={i.product_id}>
+                                  <td className={tdCls}>
+                                    <div className="font-semibold text-white">{i.name}</div>
+                                    <div className="text-xs text-slate-500 font-mono">{i.sku}</div>
+                                  </td>
+                                  <td className={`${tdCls} font-semibold`}>{i.stock_qty}</td>
+                                  <td className={tdCls}>
+                                    <div className="text-xs text-slate-400 mb-1">{formatDate(i.expiry_date)}</div>
+                                    <Pill tone={expired || i.days_to_expiry <= 7 ? 'danger' : i.days_to_expiry <= 14 ? 'warn' : 'info'}>
+                                      {expired ? 'EXPIRED' : `${i.days_to_expiry} day${i.days_to_expiry === 1 ? '' : 's'}`}
+                                    </Pill>
+                                  </td>
+                                  <td className={tdCls}>{Number(i.current_discount)}%</td>
+                                  <td className={`${tdCls} font-bold text-amber-300`}>
+                                    {Number(i.suggested_markdown_percent)}%
+                                  </td>
+                                  <td className={`${tdCls} text-right`}>
+                                    <button
+                                      onClick={() => handleApplyMarkdown(i)}
+                                      disabled={applied || markdownBusy !== null}
+                                      className={`${btnPrimary} min-h-10 px-3 text-xs sm:text-sm`}
+                                    >
+                                      {markdownBusy === i.product_id
+                                        ? 'Applying…'
+                                        : applied
+                                        ? 'Markdown applied'
+                                        : `Apply ${Number(i.suggested_markdown_percent)}% Markdown`}
+                                    </button>
+                                    {expired && <div className="text-[11px] text-rose-300 mt-1">Pull from the shelf</div>}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </TableWrap>
+                      );
+                    })()}
+                  </section>
+
+                  {/* Panel C: market basket */}
+                  <section className="space-y-3">
+                    <div>
+                      <h3 className="font-bold text-white flex items-center gap-2">
+                        <ShoppingCart className="w-4 h-4 text-indigo-300" /> Frequently bought together
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        Pairs that often land in the same basket. Shelve them close or bundle them.
+                      </p>
+                    </div>
+                    {(insights.market_basket_pairs || []).length === 0 ? (
+                      <div className={`${card} p-8 text-center text-sm text-slate-400`}>
+                        Not enough sales yet to find product pairs.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
+                        {insights.market_basket_pairs.map((pair, idx) => (
+                          <div key={`${pair.item_a}-${pair.item_b}-${idx}`} className={`${card} p-4 sm:p-5`}>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-sm font-semibold text-white">
+                                {pair.item_a}
+                              </span>
+                              <Plus className="w-4 h-4 text-slate-500 shrink-0" />
+                              <span className="px-2.5 py-1 rounded-lg bg-slate-800 text-sm font-semibold text-white">
+                                {pair.item_b}
+                              </span>
+                            </div>
+                            <div className="mt-4 grid grid-cols-2 gap-3">
+                              <div>
+                                <div className="text-xs text-slate-500">Bought together</div>
+                                <div className="text-lg font-extrabold text-white">
+                                  {pair.co_occurrence_count}{' '}
+                                  <span className="text-xs font-medium text-slate-400">receipts</span>
+                                </div>
+                              </div>
+                              <div>
+                                <div className="text-xs text-slate-500">Confidence</div>
+                                <div className="text-lg font-extrabold text-emerald-400">
+                                  {Number(pair.confidence_percent).toFixed(1)}%
+                                </div>
+                              </div>
+                            </div>
+                            <div className="h-1.5 rounded-full bg-slate-800 mt-3">
+                              <div
+                                className="h-1.5 rounded-full bg-emerald-500"
+                                style={{ width: `${Math.min(100, Number(pair.confidence_percent) || 0)}%` }}
+                              />
+                            </div>
+                            <div className="mt-3 text-sm font-semibold text-indigo-300">
+                              Lift {Number(pair.lift_score).toFixed(1)}x{' '}
+                              <span className="font-normal text-slate-400">more likely together</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
             </div>
           )}
 
@@ -1903,9 +2507,25 @@ export default function App() {
                             </div>
                             <h3 className="font-semibold text-white text-sm leading-snug line-clamp-2">{product.name}</h3>
                           </div>
-                          <div className="flex items-end justify-between gap-2">
-                            <span className="font-extrabold text-emerald-400 text-base">{formatGHS(product.price)}</span>
-                            <span className="font-mono text-[10px] text-slate-500 truncate max-w-[40%]">{product.sku}</span>
+                          <div className="space-y-1.5">
+                            {hasPromo(product) && (
+                              <span className="inline-flex px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-400/20 text-amber-300 border border-amber-400/40">
+                                -{promoPct(product)}% PROMO
+                              </span>
+                            )}
+                            <div className="flex items-end justify-between gap-2">
+                              <div className="min-w-0">
+                                {hasPromo(product) && (
+                                  <div className="text-xs text-slate-500 line-through leading-none mb-0.5">
+                                    {formatGHS(product.price)}
+                                  </div>
+                                )}
+                                <span className="font-extrabold text-emerald-400 text-base">
+                                  {formatGHS(effPrice(product))}
+                                </span>
+                              </div>
+                              <span className="font-mono text-[10px] text-slate-500 truncate max-w-[40%]">{product.sku}</span>
+                            </div>
                           </div>
                         </button>
                       );
@@ -2172,7 +2792,35 @@ export default function App() {
                     className={inputCls}
                   />
                 </Field>
-                <button type="submit" className={`${btnPrimary} sm:col-span-2 lg:col-span-2`}>
+                <Field label="Promo Discount %" className="lg:col-span-2">
+                  <input
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={newProduct.discount_percent}
+                    onChange={(e) => setNewProduct({ ...newProduct, discount_percent: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Promo End Date/Time (optional)" className="sm:col-span-2 lg:col-span-4">
+                  <input
+                    type="datetime-local"
+                    value={newProduct.promo_expires_at}
+                    onChange={(e) => setNewProduct({ ...newProduct, promo_expires_at: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Product Expiry Date (optional)" className="sm:col-span-2 lg:col-span-4">
+                  <input
+                    type="date"
+                    value={newProduct.expiry_date}
+                    onChange={(e) => setNewProduct({ ...newProduct, expiry_date: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <button type="submit" className={`${btnPrimary} sm:col-span-2 lg:col-span-4`}>
                   <Plus className="w-4 h-4" /> Add item
                 </button>
               </form>
@@ -2210,12 +2858,29 @@ export default function App() {
                   )}
                   {inventoryRows.map((p) => {
                     const state = stockState(p);
+                    const dte = p.expiry_date ? expiryDays(p.expiry_date) : null;
                     return (
                       <tr key={p.id}>
                         <td className={`${tdCls} font-mono text-xs text-slate-300`}>{p.sku}</td>
-                        <td className={`${tdCls} font-semibold text-white`}>{p.name}</td>
+                        <td className={`${tdCls} font-semibold text-white`}>
+                          <div>{p.name}</div>
+                          {dte !== null && (
+                            <div
+                              className={`text-xs font-medium ${
+                                dte <= 0 ? 'text-rose-300' : dte <= 45 ? 'text-amber-300' : 'text-slate-500'
+                              }`}
+                            >
+                              {dte <= 0 ? 'Expired' : 'Exp'} {formatDate(p.expiry_date)}
+                            </div>
+                          )}
+                        </td>
                         <td className={`${tdCls} text-slate-400`}>{p.category}</td>
-                        <td className={`${tdCls} font-semibold text-emerald-400`}>{formatGHS(p.price)}</td>
+                        <td className={`${tdCls} font-semibold text-emerald-400`}>
+                          {formatGHS(effPrice(p))}
+                          {hasPromo(p) && (
+                            <div className="text-xs font-normal text-slate-500 line-through">{formatGHS(p.price)}</div>
+                          )}
+                        </td>
                         <td className={`${tdCls} font-semibold`}>{p.stock_qty}</td>
                         <td className={tdCls}>
                           <Pill tone={state === 'out' ? 'danger' : state === 'low' ? 'warn' : 'ok'}>
@@ -2971,6 +3636,34 @@ export default function App() {
                   className={inputCls}
                 />
               </Field>
+              <Field label="Promo Discount %">
+                <input
+                  type="number"
+                  min="0"
+                  max="100"
+                  step="0.01"
+                  inputMode="decimal"
+                  value={editModal.discount_percent}
+                  onChange={(e) => setEditModal({ ...editModal, discount_percent: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Promo End Date/Time (optional)">
+                <input
+                  type="datetime-local"
+                  value={editModal.promo_expires_at}
+                  onChange={(e) => setEditModal({ ...editModal, promo_expires_at: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Product Expiry Date (optional)" className="sm:col-span-2">
+                <input
+                  type="date"
+                  value={editModal.expiry_date}
+                  onChange={(e) => setEditModal({ ...editModal, expiry_date: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
               <div className="sm:col-span-2 grid grid-cols-2 gap-2 pt-1">
                 <button type="button" onClick={() => setEditModal(null)} className={`${btnGhost} min-h-11`}>
                   Cancel
@@ -3070,17 +3763,25 @@ export default function App() {
                   <div className="font-bold text-sm uppercase">{activeShop?.name || 'NexusPOS Retail'}</div>
                   <div>{activeShop?.location}</div>
                   <div className="mt-1.5">Receipt: {receiptModalSale.receipt_number}</div>
+                  {receiptModalSale.offline && <div>Offline receipt - pending sync</div>}
                   <div>{new Date(receiptModalSale.created_at).toLocaleString()}</div>
                   {receiptMeta?.cashier && <div>Served by {receiptMeta.cashier}</div>}
                 </div>
 
                 <div className="space-y-1.5 border-b border-dashed border-slate-400 pb-3">
                   {receiptModalSale.items.map((item) => (
-                    <div key={item.id} className="flex justify-between gap-3">
-                      <span className="min-w-0 break-words">
-                        {item.quantity}x {item.product_name}
-                      </span>
-                      <span className="shrink-0">{(Number(item.unit_price) * item.quantity).toFixed(2)}</span>
+                    <div key={item.id}>
+                      <div className="flex justify-between gap-3">
+                        <span className="min-w-0 break-words">
+                          {item.quantity}x {item.product_name}
+                        </span>
+                        <span className="shrink-0">{(Number(item.unit_price) * item.quantity).toFixed(2)}</span>
+                      </div>
+                      {Number(item.discount_amount) > 0 && (
+                        <div className="text-[11px] text-slate-500 pl-3">
+                          Promo Savings: -{formatGHS(item.discount_amount)}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>

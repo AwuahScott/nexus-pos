@@ -1,5 +1,6 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from app.ml_engine import compute_effective_price, generate_retail_insights
 import math
 import secrets
 import uuid
@@ -578,11 +579,9 @@ def create_sale(
                 .with_for_update()
             )
             product = db.scalars(stmt).first()
+
             if not product:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Product ID {item.product_id} not found in this branch.",
-                )
+                raise HTTPException(status_code=404, detail=f"Product ID {item.product_id} not found in this branch.")
             if product.stock_qty < item.quantity:
                 raise HTTPException(
                     status_code=400,
@@ -590,17 +589,25 @@ def create_sale(
                 )
 
             product.stock_qty -= item.quantity
-            total_amount += product.price * item.quantity
+
+            # Automatic Shoprite/Melcom promo price calculation
+            effective_unit_price = compute_effective_price(product)
+            discount_per_unit = product.price - effective_unit_price
+            line_discount = discount_per_unit * item.quantity
+            total_amount += effective_unit_price * item.quantity
+
             sale_items_to_create.append(
                 models.SaleItem(
                     product_id=product.id,
                     product_name=product.name,
                     quantity=item.quantity,
-                    unit_price=product.price,
+                    unit_price=effective_unit_price,
+                    discount_amount=line_discount,
                 )
             )
 
         receipt_no = f"RCP-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:5].upper()}"
+
         sale = models.Sale(
             shop_id=shop.id,
             receipt_number=receipt_no,
@@ -617,12 +624,15 @@ def create_sale(
             .options(selectinload(models.Sale.items))
             .where(models.Sale.id == sale.id)
         ).one()
+
     except HTTPException:
         db.rollback()
         raise
     except Exception as exc:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Checkout failed: {str(exc)}")
+
+
 
 
 @router.get("/sales", response_model=list[schemas.SaleOut])
@@ -769,3 +779,46 @@ def super_admin_reset_owner_password(
     owner.hashed_password = hash_password(payload.new_password)
     db.commit()
     return {"message": f"Owner password reset for {owner.username}."}
+
+
+def serialize_product(product: models.Product) -> schemas.ProductOut:
+    out = schemas.ProductOut.model_validate(product)
+    out.effective_price = compute_effective_price(product)
+    return out
+
+
+@router.get("/analytics/insights", response_model=schemas.RetailInsightsResponse)
+def get_retail_ai_insights(
+    shop_id: int = Query(...),
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    shop = get_verified_shop(db, current_admin, shop_id)
+    return generate_retail_insights(db, shop.id)
+
+@router.post("/products/{product_id}/apply-markdown", response_model=schemas.ProductOut)
+def apply_expiry_markdown(
+    product_id: int,
+    discount_percent: Decimal = Query(..., gt=0, le=100),
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    product = db.scalars(
+        select(models.Product)
+        .join(models.Shop)
+        .where(
+            models.Product.id == product_id,
+            models.Shop.organization_id == current_admin.organization_id,
+        )
+    ).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found in your organization.")
+
+    product.discount_percent = discount_percent
+    if product.expiry_date:
+        product.promo_expires_at = datetime.combine(
+            product.expiry_date, datetime.max.time(), tzinfo=timezone.utc
+        )
+    db.commit()
+    db.refresh(product)
+    return serialize_product(product)

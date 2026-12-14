@@ -1,4 +1,4 @@
-from datetime import datetime, timezone, timedelta
+from datetime import datetime, timezone, timedelta, date
 from decimal import Decimal
 from sqlalchemy import (
     String,
@@ -7,6 +7,7 @@ from sqlalchemy import (
     Boolean,
     ForeignKey,
     DateTime,
+    Date,
     CheckConstraint,
     UniqueConstraint,
 )
@@ -79,6 +80,7 @@ class Shop(Base):
     products: Mapped[list["Product"]] = relationship(back_populates="shop", cascade="all, delete-orphan")
     sales: Mapped[list["Sale"]] = relationship(back_populates="shop")
 
+
 class Product(Base):
     __tablename__ = "products"
 
@@ -91,10 +93,16 @@ class Product(Base):
     stock_qty: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     min_stock: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
 
+    # Enterprise Promotions & Expiry Tracking
+    discount_percent: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("0.00"))
+    promo_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expiry_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     __table_args__ = (
         UniqueConstraint("shop_id", "sku", name="uq_shop_sku"),
         CheckConstraint("stock_qty >= 0", name="ck_product_stock_non_negative"),
         CheckConstraint("price > 0", name="ck_product_price_positive"),
+        CheckConstraint("discount_percent >= 0 AND discount_percent <= 100", name="ck_product_discount_range"),
     )
 
     shop: Mapped["Shop"] = relationship(back_populates="products")
@@ -123,9 +131,12 @@ class SaleItem(Base):
     product_name: Mapped[str] = mapped_column(String(200), nullable=False)
     quantity: Mapped[int] = mapped_column(Integer, nullable=False)
     unit_price: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
+    discount_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False, default=Decimal("0.00"))
 
     __table_args__ = (
         CheckConstraint("quantity > 0", name="ck_sale_item_qty_positive"),
     )
 
     sale: Mapped["Sale"] = relationship(back_populates="items")
+
+
