@@ -425,6 +425,11 @@ def create_shop(
 
 
 # --- 4. PRODUCTS ---
+def serialize_product(product: models.Product) -> schemas.ProductOut:
+    out = schemas.ProductOut.model_validate(product)
+    out.effective_price = compute_effective_price(product)
+    return out
+
 @router.get("/products", response_model=list[schemas.ProductOut])
 def list_products(
     shop_id: int = Query(...),
@@ -437,8 +442,7 @@ def list_products(
         .where(models.Product.shop_id == shop.id)
         .order_by(models.Product.id.desc())
     )
-    return db.scalars(stmt).all()
-
+    return [serialize_product(p) for p in db.scalars(stmt).all()]
 
 @router.post("/products", response_model=schemas.ProductOut, status_code=status.HTTP_201_CREATED)
 def create_product(
@@ -455,6 +459,9 @@ def create_product(
         price=payload.price,
         stock_qty=payload.stock_qty,
         min_stock=payload.min_stock,
+        discount_percent=payload.discount_percent,
+        promo_expires_at=payload.promo_expires_at,
+        expiry_date=payload.expiry_date,
     )
     db.add(product)
     try:
@@ -463,8 +470,7 @@ def create_product(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=400, detail=f"SKU '{payload.sku}' already exists in this branch.")
-    return product
-
+    return serialize_product(product)
 
 @router.put("/products/{product_id}", response_model=schemas.ProductOut)
 def update_product(
@@ -490,6 +496,9 @@ def update_product(
     product.price = payload.price
     product.stock_qty = payload.stock_qty
     product.min_stock = payload.min_stock
+    product.discount_percent = payload.discount_percent
+    product.promo_expires_at = payload.promo_expires_at
+    product.expiry_date = payload.expiry_date
 
     try:
         db.commit()
@@ -497,8 +506,7 @@ def update_product(
     except IntegrityError:
         db.rollback()
         raise HTTPException(status_code=400, detail=f"SKU '{payload.sku}' already exists in this branch.")
-    return product
-
+    return serialize_product(product)
 
 @router.delete("/products/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_product(
@@ -528,7 +536,6 @@ def delete_product(
         )
     return None
 
-
 @router.patch("/products/{product_id}/restock", response_model=schemas.ProductOut)
 def restock_product(
     product_id: int,
@@ -553,7 +560,8 @@ def restock_product(
 
     db.commit()
     db.refresh(product)
-    return product
+    return serialize_product(product)
+
 
 
 # --- 5. ATOMIC CHECKOUT & SALES ---
@@ -781,10 +789,10 @@ def super_admin_reset_owner_password(
     return {"message": f"Owner password reset for {owner.username}."}
 
 
-def serialize_product(product: models.Product) -> schemas.ProductOut:
-    out = schemas.ProductOut.model_validate(product)
-    out.effective_price = compute_effective_price(product)
-    return out
+# def serialize_product(product: models.Product) -> schemas.ProductOut:
+#     out = schemas.ProductOut.model_validate(product)
+#     out.effective_price = compute_effective_price(product)
+#     return out
 
 
 @router.get("/analytics/insights", response_model=schemas.RetailInsightsResponse)
