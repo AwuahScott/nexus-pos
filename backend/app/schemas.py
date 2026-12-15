@@ -214,3 +214,39 @@ class PasswordChangeSelf(BaseModel):
 class PasswordResetAdmin(BaseModel):
     new_password: str = Field(..., min_length=6)
 
+
+class PaginatedProducts(BaseModel):
+    items: List[ProductOut]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+
+class PaginatedSales(BaseModel):
+    items: List[SaleOut]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+
+class PaginatedOrganizations(BaseModel):
+    items: List[OrganizationOut]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+
+class PaginatedUsers(BaseModel):
+    items: List[UserOut]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+
+class PaginatedShops(BaseModel):
+    items: List[ShopOut]
+    total: int
+    page: int
+    limit: int
+    total_pages: int
+

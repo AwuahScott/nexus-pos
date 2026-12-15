@@ -101,7 +101,8 @@ def test_super_admin_onboarding_and_tenant_isolation():
     assert second_shop.status_code == 403
 
     # Owner B sees 0 shops
-    shops_b = client.get("/api/v1/shops", headers=auth_header(token_b)).json()
+    shops_b = client.get("/api/v1/shops", headers=auth_header(token_b)).json()["items"]
+
     assert len(shops_b) == 0
 
 def test_atomic_checkout_and_insufficient_stock_rollback():
@@ -142,7 +143,7 @@ def test_atomic_checkout_and_insufficient_stock_rollback():
     assert good_sale.status_code == 201
     assert good_sale.json()["total_amount"] == "240.00"
 
-    updated_prod = client.get(f"/api/v1/products?shop_id={shop_id}", headers=auth_header(token)).json()[0]
+    updated_prod = client.get(f"/api/v1/products?shop_id={shop_id}", headers=auth_header(token)).json()["items"][0]
     assert updated_prod["stock_qty"] == 3
 
 def test_password_reset_and_subscription_lockout():

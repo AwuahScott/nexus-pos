@@ -230,13 +230,122 @@ const Stat = ({ label, value, tone = 'ink', hint }) => (
   </div>
 );
 
-const TableWrap = ({ children, minWidth = 'min-w-[640px]' }) => (
+const TableWrap = ({ children, minWidth = 'min-w-[640px]', footer = null, loading = false }) => (
   <div className={`${card} overflow-hidden`}>
-    <div className="overflow-x-auto thin-scroll">
+    <div className={`overflow-x-auto thin-scroll transition-opacity ${loading ? 'opacity-60' : ''}`}>
       <table className={`w-full text-left text-sm ${minWidth}`}>{children}</table>
     </div>
+    {footer && <div className="border-t border-slate-800 px-4 py-3">{footer}</div>}
   </div>
 );
+
+/* ------------------------------------------------------------------ */
+/*  Server-side pagination + search                                    */
+/*  Every list endpoint returns { items, total, page, limit, total_pages } */
+/* ------------------------------------------------------------------ */
+const PAGE_LIMIT = 20;
+const EMPTY_PAGE = { items: [], total: 0, page: 1, limit: PAGE_LIMIT, total_pages: 1 };
+
+const normalizePage = (d) =>
+  Array.isArray(d)
+    ? { items: d, total: d.length, page: 1, limit: d.length || PAGE_LIMIT, total_pages: 1 }
+    : {
+        items: d?.items || [],
+        total: d?.total ?? 0,
+        page: d?.page ?? 1,
+        limit: d?.limit ?? PAGE_LIMIT,
+        total_pages: d?.total_pages ?? 1,
+      };
+
+const itemsOf = (d) => (Array.isArray(d) ? d : d?.items || []);
+
+const useDebounced = (value, delay = 350) => {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(id);
+  }, [value, delay]);
+  return debounced;
+};
+
+// Fetches one page of a list whenever its path (page / search / branch) changes.
+// Only the newest request may update the table, so slow responses can't overwrite fresh ones.
+const usePagedList = ({ path, enabled, page, setPage, apiFetch, onError }) => {
+  const [data, setData] = useState(EMPTY_PAGE);
+  const [loading, setLoading] = useState(false);
+  const [tick, setTick] = useState(0);
+  const seq = useRef(0);
+  const api = useRef(apiFetch);
+  const fail = useRef(onError);
+  const pageRef = useRef(page);
+  const setPageRef = useRef(setPage);
+  api.current = apiFetch;
+  fail.current = onError;
+  pageRef.current = page;
+  setPageRef.current = setPage;
+
+  useEffect(() => {
+    if (!enabled || !path) return;
+    const id = ++seq.current;
+    setLoading(true);
+    api
+      .current(path)
+      .then((d) => {
+        if (id !== seq.current) return;
+        const next = normalizePage(d);
+        setData(next);
+        // The last row of the last page was removed: step back to a page that exists
+        if (next.total_pages >= 1 && pageRef.current > next.total_pages) setPageRef.current(next.total_pages);
+      })
+      .catch((err) => {
+        if (id === seq.current) fail.current(err);
+      })
+      .finally(() => {
+        if (id === seq.current) setLoading(false);
+      });
+  }, [enabled, path, tick]);
+
+  return { data, loading, reload: () => setTick((t) => t + 1) };
+};
+
+const SearchBox = ({ value, onChange, placeholder }) => (
+  <div className="relative w-full max-w-md">
+    <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+    <input
+      type="text"
+      placeholder={placeholder}
+      aria-label={placeholder}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`${inputCls} pl-10`}
+    />
+  </div>
+);
+
+const PaginationBar = ({ data, loading, onPage }) => {
+  const page = data.page || 1;
+  const totalPages = Math.max(1, data.total_pages || 1);
+  return (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <p className="text-sm text-slate-400">
+        Page {page} of {totalPages} ({data.total} total)
+      </p>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={() => onPage(page - 1)} disabled={loading || page <= 1} className={btnGhost}>
+          Previous
+        </button>
+        <button
+          type="button"
+          onClick={() => onPage(page + 1)}
+          disabled={loading || page >= totalPages}
+          className={btnGhost}
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  );
+};
 
 const stockState = (p) => (p.stock_qty <= 0 ? 'out' : p.stock_qty <= p.min_stock ? 'low' : 'ok');
 
@@ -284,8 +393,6 @@ export default function App() {
   const [authError, setAuthError] = useState('');
 
   // Super admin console
-  const [orgs, setOrgs] = useState([]);
-  const [orgsLoading, setOrgsLoading] = useState(false);
   const [settingsForm, setSettingsForm] = useState(null);
   const [settingsSaving, setSettingsSaving] = useState(false);
   const [onboardOpen, setOnboardOpen] = useState(false);
@@ -326,8 +433,7 @@ export default function App() {
 
   // Domain data
   const [products, setProducts] = useState([]);
-  const [sales, setSales] = useState([]);
-  const [usersList, setUsersList] = useState([]);
+  const [sales, setSales] = useState([]); // latest sales, used for the analytics panels only
   const [analytics, setAnalytics] = useState({ today_revenue: 0, total_orders: 0, low_stock_count: 0 });
   const [zReport, setZReport] = useState(null);
   const [zLoading, setZLoading] = useState(false);
@@ -345,7 +451,17 @@ export default function App() {
 
   // Forms & misc
   const [toast, setToast] = useState(null);
-  const [inventoryQuery, setInventoryQuery] = useState('');
+  // Server-side pagination + search: one page/search pair per table
+  const [prodPage, setProdPage] = useState(1);
+  const [prodSearch, setProdSearch] = useState('');
+  const [salesPage, setSalesPage] = useState(1);
+  const [salesSearch, setSalesSearch] = useState('');
+  const [orgPage, setOrgPage] = useState(1);
+  const [orgSearch, setOrgSearch] = useState('');
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersSearch, setUsersSearch] = useState('');
+  const [shopsPage, setShopsPage] = useState(1);
+  const [shopsSearch, setShopsSearch] = useState('');
   const [newProduct, setNewProduct] = useState({
     sku: '',
     name: '',
@@ -401,6 +517,72 @@ export default function App() {
     return data;
   };
 
+  // ---- Server-side paginated lists (each only fetches while its tab is open) ----
+  const roleNow = currentUser?.role;
+  const listError = (err) => showToast(err.message, 'error');
+  const dProd = useDebounced(prodSearch);
+  const dSales = useDebounced(salesSearch);
+  const dOrg = useDebounced(orgSearch);
+  const dUsers = useDebounced(usersSearch);
+  const dShops = useDebounced(shopsSearch);
+  const q = (v) => encodeURIComponent(v.trim());
+
+  const prodList = usePagedList({
+    path: `/products?shop_id=${selectedShopId}&page=${prodPage}&limit=${PAGE_LIMIT}&search=${q(dProd)}`,
+    enabled: !!token && roleNow === 'admin' && !!selectedShopId && activeTab === 'inventory',
+    page: prodPage,
+    setPage: setProdPage,
+    apiFetch,
+    onError: listError,
+  });
+  const salesList = usePagedList({
+    path: `/sales?shop_id=${selectedShopId}&page=${salesPage}&limit=${PAGE_LIMIT}&search=${q(dSales)}`,
+    enabled: !!token && !!roleNow && roleNow !== 'super_admin' && !!selectedShopId && activeTab === 'sales',
+    page: salesPage,
+    setPage: setSalesPage,
+    apiFetch,
+    onError: listError,
+  });
+  const orgList = usePagedList({
+    path: `/super/organizations?page=${orgPage}&limit=${PAGE_LIMIT}&search=${q(dOrg)}`,
+    enabled: !!token && roleNow === 'super_admin' && activeTab === 'orgs',
+    page: orgPage,
+    setPage: setOrgPage,
+    apiFetch,
+    onError: listError,
+  });
+  // Unfiltered first 100 organizations, for the summary cards above the table
+  const orgStatsList = usePagedList({
+    path: '/super/organizations?page=1&limit=100',
+    enabled: !!token && roleNow === 'super_admin' && activeTab === 'orgs',
+    page: 1,
+    setPage: () => {},
+    apiFetch,
+    onError: listError,
+  });
+  const staffList = usePagedList({
+    path: `/users?page=${usersPage}&limit=${PAGE_LIMIT}&search=${q(dUsers)}`,
+    enabled: !!token && roleNow === 'admin' && activeTab === 'staff',
+    page: usersPage,
+    setPage: setUsersPage,
+    apiFetch,
+    onError: listError,
+  });
+  const shopsList = usePagedList({
+    path: `/shops?page=${shopsPage}&limit=${PAGE_LIMIT}&search=${q(dShops)}`,
+    enabled: !!token && roleNow === 'admin' && activeTab === 'shops',
+    page: shopsPage,
+    setPage: setShopsPage,
+    apiFetch,
+    onError: listError,
+  });
+
+  // A different branch means different products and sales: start from page 1
+  useEffect(() => {
+    setProdPage(1);
+    setSalesPage(1);
+  }, [selectedShopId]);
+
   const handleLogout = () => {
     localStorage.removeItem('nexus_token');
     localStorage.removeItem('nexus_user');
@@ -414,7 +596,6 @@ export default function App() {
     setBilling(null);
     setDaysRemaining(null);
     setLockout(null);
-    setOrgs([]);
     setSettingsForm(null);
     setCart([]);
     setShops([]);
@@ -528,14 +709,13 @@ export default function App() {
     // The platform owner has no shops or products: load the console data instead
     if (currentUser?.role === 'super_admin') {
       setActiveTab((t) => (t === 'orgs' || t === 'billing' ? t : 'orgs'));
-      loadOrgs();
       loadPlatformSettings();
       return;
     }
     // Cashiers always work in their own branch, even if the shop list can't load
     if (currentUser?.role === 'cashier' && currentUser.shop_id) setSelectedShopId(currentUser.shop_id);
     try {
-      const shopData = await apiFetch('/shops');
+      const shopData = itemsOf(await apiFetch('/shops?page=1&limit=100')); // header branch selector
       setShops(shopData);
       try {
         localStorage.setItem('nexus_cached_shops', JSON.stringify(shopData));
@@ -546,9 +726,6 @@ export default function App() {
         setSelectedShopId(currentUser.shop_id || null);
       } else if (shopData.length > 0) {
         setSelectedShopId((prev) => prev || shopData[0].id);
-      }
-      if (currentUser?.role === 'admin') {
-        setUsersList(await apiFetch('/users'));
       }
     } catch (err) {
       if (isNetworkError(err)) {
@@ -576,13 +753,10 @@ export default function App() {
       return;
     }
     try {
-      const [prodData, salesData] = await Promise.all([
-        apiFetch(`/products?shop_id=${shopId}`),
-        apiFetch(`/sales?shop_id=${shopId}`),
-      ]);
+      // Full product list (up to 500) keeps the POS grid, low-stock badge and offline cache instant
+      const prodData = itemsOf(await apiFetch(`/products?shop_id=${shopId}&page=1&limit=500`));
       const visible = withPendingDeductions(prodData, shopId);
       setProducts(visible);
-      setSales(salesData);
       try {
         localStorage.setItem(productsCacheKey(shopId), JSON.stringify(visible));
       } catch {
@@ -590,6 +764,8 @@ export default function App() {
       }
       if (currentUser?.role === 'admin') {
         setAnalytics(await apiFetch(`/analytics/summary?shop_id=${shopId}`));
+        // Latest sales feed the best-seller and payment-split panels
+        setSales(itemsOf(await apiFetch(`/sales?shop_id=${shopId}&page=1&limit=100`)));
       }
     } catch (err) {
       if (isNetworkError(err)) {
@@ -799,6 +975,8 @@ export default function App() {
         expiry_date: '',
       });
       showToast('Product added to branch inventory.');
+      setProdPage(1);
+      prodList.reload();
       loadBranchData(selectedShopId);
     } catch (err) {
       showToast(err.message, 'error');
@@ -818,6 +996,7 @@ export default function App() {
       });
       setRestockModal(null);
       showToast('Inventory updated.');
+      prodList.reload();
       loadBranchData(selectedShopId);
     } catch (err) {
       showToast(err.message, 'error');
@@ -825,15 +1004,9 @@ export default function App() {
   };
 
   /* ---------------- Super admin actions ---------------- */
-  const loadOrgs = async () => {
-    setOrgsLoading(true);
-    try {
-      setOrgs(await apiFetch('/super/organizations'));
-    } catch (err) {
-      showToast(err.message, 'error');
-    } finally {
-      setOrgsLoading(false);
-    }
+  const reloadOrgs = () => {
+    orgList.reload();
+    orgStatsList.reload();
   };
 
   const loadPlatformSettings = async () => {
@@ -863,7 +1036,9 @@ export default function App() {
           password: onboardForm.password,
         }),
       });
-      setOrgs((prev) => [created, ...prev]);
+      setOrgSearch('');
+      setOrgPage(1);
+      reloadOrgs();
       setOnboardOpen(false);
       setOnboardForm(EMPTY_ONBOARD);
       showToast(`${created.business_name} onboarded. Give the owner their admin login.`);
@@ -892,7 +1067,7 @@ export default function App() {
         method: 'POST',
         body: JSON.stringify(body),
       });
-      setOrgs((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      reloadOrgs();
       setExtendModal(null);
       showToast(`${updated.business_name} extended by ${days} day${days === 1 ? '' : 's'}.`);
     } catch (err) {
@@ -911,7 +1086,7 @@ export default function App() {
     }
     try {
       const updated = await apiFetch(`/super/organizations/${org.id}/toggle-active`, { method: 'PATCH' });
-      setOrgs((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
+      reloadOrgs();
       showToast(updated.is_active ? `${updated.business_name} unlocked.` : `${updated.business_name} locked.`);
     } catch (err) {
       showToast(err.message, 'error');
@@ -928,7 +1103,7 @@ export default function App() {
     }
     try {
       await apiFetch(`/super/organizations/${org.id}`, { method: 'DELETE' }); // 204 No Content
-      setOrgs((prev) => prev.filter((o) => o.id !== org.id));
+      reloadOrgs();
       showToast(`${org.business_name} deleted.`);
     } catch (err) {
       showToast(err.message, 'error');
@@ -1247,6 +1422,7 @@ export default function App() {
 
       setEditModal(null);
       showToast('Product updated.');
+      prodList.reload();
       loadBranchData(selectedShopId); // refresh server-side analytics in the background
     } catch (err) {
       setEditError(err.message);
@@ -1267,6 +1443,7 @@ export default function App() {
       setCart((prev) => prev.filter((item) => item.product.id !== removedId));
       setDeleteModal(null);
       showToast(`"${removedName}" deleted.`);
+      prodList.reload();
       loadBranchData(selectedShopId);
     } catch (err) {
       setDeleteError(err.message); // e.g. 400: product is linked to past sales
@@ -1284,7 +1461,8 @@ export default function App() {
       });
       setNewShop({ name: '', location: '', status: 'Active' });
       showToast(`Branch "${created.name}" created.`);
-      setShops(await apiFetch('/shops'));
+      setShops(itemsOf(await apiFetch('/shops?page=1&limit=100')));
+      shopsList.reload();
       if (!selectedShopId) setSelectedShopId(created.id);
     } catch (err) {
       showToast(err.message, 'error');
@@ -1306,7 +1484,7 @@ export default function App() {
       });
       setNewStaff({ full_name: '', username: '', password: '', role: 'cashier', shop_id: '' });
       showToast('Staff account created.');
-      setUsersList(await apiFetch('/users'));
+      staffList.reload();
     } catch (err) {
       showToast(err.message, 'error');
     }
@@ -1315,7 +1493,7 @@ export default function App() {
   const handleToggleStaff = async (userId) => {
     try {
       await apiFetch(`/users/${userId}/toggle-active`, { method: 'PATCH' });
-      setUsersList(await apiFetch('/users'));
+      staffList.reload();
       showToast('Staff access updated.');
     } catch (err) {
       showToast(err.message, 'error');
@@ -1338,11 +1516,6 @@ export default function App() {
           (p.category || '').toLowerCase().includes(q))
     );
   }, [products, searchQuery, category]);
-
-  const inventoryRows = useMemo(() => {
-    const q = inventoryQuery.toLowerCase();
-    return products.filter((p) => p.name.toLowerCase().includes(q) || p.sku.toLowerCase().includes(q));
-  }, [products, inventoryQuery]);
 
   const lowStockCount = useMemo(
     () => products.filter((p) => p.stock_qty <= p.min_stock).length,
@@ -1521,11 +1694,12 @@ export default function App() {
   const pendingCount = offlineQueue.filter((e) => !e.error).length;
   const failedCount = offlineQueue.length - pendingCount;
 
+  const statRows = orgStatsList.data.items;
   const orgStats = {
-    total: orgs.length,
-    active: orgs.filter((o) => o.is_active && o.days_remaining > 0).length,
-    expiring: orgs.filter((o) => o.is_active && o.days_remaining > 0 && o.days_remaining <= 5).length,
-    locked: orgs.filter((o) => !o.is_active || o.days_remaining <= 0).length,
+    total: orgStatsList.data.total || statRows.length,
+    active: statRows.filter((o) => o.is_active && o.days_remaining > 0).length,
+    expiring: statRows.filter((o) => o.is_active && o.days_remaining > 0 && o.days_remaining <= 5).length,
+    locked: statRows.filter((o) => !o.is_active || o.days_remaining <= 0).length,
   };
 
   const navItems = isSuper
@@ -2236,8 +2410,8 @@ export default function App() {
           {activeTab === 'orgs' && isSuper && (
             <div className="space-y-5 sm:space-y-6">
               <PageTitle title="Client Organizations" sub="Every business on the platform, with plan and subscription status">
-                <button onClick={loadOrgs} disabled={orgsLoading} className={btnGhost}>
-                  <RefreshCw className={`w-4 h-4 ${orgsLoading ? 'animate-spin' : ''}`} /> Refresh
+                <button onClick={reloadOrgs} disabled={orgList.loading} className={btnGhost}>
+                  <RefreshCw className={`w-4 h-4 ${orgList.loading ? 'animate-spin' : ''}`} /> Refresh
                 </button>
                 <button
                   onClick={() => {
@@ -2258,7 +2432,20 @@ export default function App() {
                 <Stat label="Locked / expired" value={orgStats.locked} tone="danger" />
               </div>
 
-              <TableWrap minWidth="min-w-[1300px]">
+              <SearchBox
+                value={orgSearch}
+                onChange={(v) => {
+                  setOrgSearch(v);
+                  setOrgPage(1);
+                }}
+                placeholder="Search by business name or owner phone"
+              />
+
+              <TableWrap
+                minWidth="min-w-[1300px]"
+                loading={orgList.loading}
+                footer={<PaginationBar data={orgList.data} loading={orgList.loading} onPage={setOrgPage} />}
+              >
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>Business</th>
@@ -2270,14 +2457,18 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {orgs.length === 0 && (
+                  {orgList.data.items.length === 0 && (
                     <tr>
                       <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                        {orgsLoading ? 'Loading organizations…' : 'No clients yet. Use Onboard client to add the first one.'}
+                        {orgList.loading
+                          ? 'Loading organizations…'
+                          : orgSearch.trim()
+                          ? 'No businesses match your search.'
+                          : 'No clients yet. Use Onboard client to add the first one.'}
                       </td>
                     </tr>
                   )}
-                  {orgs.map((org) => {
+                  {orgList.data.items.map((org) => {
                     const badge = orgBadge(org.days_remaining);
                     return (
                       <tr key={org.id}>
@@ -2667,7 +2858,8 @@ export default function App() {
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className={`${card} p-4 sm:p-5`}>
-                  <h3 className="font-bold text-white mb-4">Best sellers</h3>
+                  <h3 className="font-bold text-white">Best sellers</h3>
+                  <p className="text-xs text-slate-500 mb-4">From the latest {sales.length} sales</p>
                   {topItems.length === 0 ? (
                     <p className="text-sm text-slate-500">Items will rank here after your first sales.</p>
                   ) : (
@@ -2693,7 +2885,8 @@ export default function App() {
                 </div>
 
                 <div className={`${card} p-4 sm:p-5`}>
-                  <h3 className="font-bold text-white mb-4">How customers pay</h3>
+                  <h3 className="font-bold text-white">How customers pay</h3>
+                  <p className="text-xs text-slate-500 mb-4">From the latest {sales.length} sales</p>
                   {paymentSplit.length === 0 ? (
                     <p className="text-sm text-slate-500">Payment methods will appear after your first sale.</p>
                   ) : (
@@ -2825,18 +3018,20 @@ export default function App() {
                 </button>
               </form>
 
-              <div className="relative max-w-md">
-                <Search className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  placeholder="Search by name or SKU"
-                  value={inventoryQuery}
-                  onChange={(e) => setInventoryQuery(e.target.value)}
-                  className={`${inputCls} pl-10`}
-                />
-              </div>
+              <SearchBox
+                value={prodSearch}
+                onChange={(v) => {
+                  setProdSearch(v);
+                  setProdPage(1);
+                }}
+                placeholder="Search by name or SKU"
+              />
 
-              <TableWrap minWidth="min-w-[880px]">
+              <TableWrap
+                minWidth="min-w-[880px]"
+                loading={prodList.loading}
+                footer={<PaginationBar data={prodList.data} loading={prodList.loading} onPage={setProdPage} />}
+              >
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>SKU</th>
@@ -2849,14 +3044,18 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {inventoryRows.length === 0 && (
+                  {prodList.data.items.length === 0 && (
                     <tr>
                       <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
-                        No items found. Add one using the form above.
+                        {prodList.loading
+                          ? 'Loading products…'
+                          : prodSearch.trim()
+                          ? 'No products match your search.'
+                          : 'No items found. Add one using the form above.'}
                       </td>
                     </tr>
                   )}
-                  {inventoryRows.map((p) => {
+                  {prodList.data.items.map((p) => {
                     const state = stockState(p);
                     const dte = p.expiry_date ? expiryDays(p.expiry_date) : null;
                     return (
@@ -2929,7 +3128,20 @@ export default function App() {
             <div className="space-y-5 sm:space-y-6">
               <PageTitle title="Sales Ledger" sub={`Completed receipts for ${activeShop?.name || 'this branch'}`} />
 
-              <TableWrap minWidth="min-w-[680px]">
+              <SearchBox
+                value={salesSearch}
+                onChange={(v) => {
+                  setSalesSearch(v);
+                  setSalesPage(1);
+                }}
+                placeholder="Search by receipt number or payment method"
+              />
+
+              <TableWrap
+                minWidth="min-w-[680px]"
+                loading={salesList.loading}
+                footer={<PaginationBar data={salesList.data} loading={salesList.loading} onPage={setSalesPage} />}
+              >
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>Receipt #</th>
@@ -2941,14 +3153,18 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {sales.length === 0 && (
+                  {salesList.data.items.length === 0 && (
                     <tr>
                       <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
-                        No sales yet. Completed sales will be listed here.
+                        {salesList.loading
+                          ? 'Loading sales…'
+                          : salesSearch.trim()
+                          ? 'No sales match your search.'
+                          : 'No sales yet. Completed sales will be listed here.'}
                       </td>
                     </tr>
                   )}
-                  {sales.map((s) => (
+                  {salesList.data.items.map((s) => (
                     <tr key={s.id}>
                       <td className={`${tdCls} font-mono text-xs text-emerald-400`}>{s.receipt_number}</td>
                       <td className={`${tdCls} text-xs text-slate-400`}>{new Date(s.created_at).toLocaleString()}</td>
@@ -3005,8 +3221,26 @@ export default function App() {
                 </button>
               </form>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4">
-                {shops.map((shop) => (
+              <SearchBox
+                value={shopsSearch}
+                onChange={(v) => {
+                  setShopsSearch(v);
+                  setShopsPage(1);
+                }}
+                placeholder="Search by branch name or location"
+              />
+
+              <div className={`grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-4 transition-opacity ${shopsList.loading ? 'opacity-60' : ''}`}>
+                {shopsList.data.items.length === 0 && (
+                  <div className={`${card} p-8 text-center text-sm text-slate-400 col-span-full`}>
+                    {shopsList.loading
+                      ? 'Loading branches…'
+                      : shopsSearch.trim()
+                      ? 'No branches match your search.'
+                      : 'No branches yet. Create your first one above.'}
+                  </div>
+                )}
+                {shopsList.data.items.map((shop) => (
                   <button
                     key={shop.id}
                     onClick={() => {
@@ -3026,6 +3260,10 @@ export default function App() {
                     {shop.id === selectedShopId && <p className="text-xs text-emerald-400 mt-2">Currently selected</p>}
                   </button>
                 ))}
+              </div>
+
+              <div className={`${card} px-4 py-3`}>
+                <PaginationBar data={shopsList.data} loading={shopsList.loading} onPage={setShopsPage} />
               </div>
             </div>
           )}
@@ -3098,7 +3336,20 @@ export default function App() {
                 </button>
               </form>
 
-              <TableWrap minWidth="min-w-[860px]">
+              <SearchBox
+                value={usersSearch}
+                onChange={(v) => {
+                  setUsersSearch(v);
+                  setUsersPage(1);
+                }}
+                placeholder="Search by name or username"
+              />
+
+              <TableWrap
+                minWidth="min-w-[860px]"
+                loading={staffList.loading}
+                footer={<PaginationBar data={staffList.data} loading={staffList.loading} onPage={setUsersPage} />}
+              >
                 <thead className="bg-slate-950/60 text-slate-400 text-xs">
                   <tr>
                     <th className={thCls}>Name</th>
@@ -3110,7 +3361,18 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800">
-                  {usersList.map((u) => (
+                  {staffList.data.items.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-slate-500">
+                        {staffList.loading
+                          ? 'Loading staff…'
+                          : usersSearch.trim()
+                          ? 'No staff match your search.'
+                          : 'No staff accounts yet.'}
+                      </td>
+                    </tr>
+                  )}
+                  {staffList.data.items.map((u) => (
                     <tr key={u.id}>
                       <td className={`${tdCls} font-semibold text-white`}>{u.full_name}</td>
                       <td className={`${tdCls} font-mono text-xs`}>{u.username}</td>

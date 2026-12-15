@@ -7,7 +7,7 @@ import uuid
 from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordRequestForm
-from sqlalchemy import select, func
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
@@ -201,13 +201,65 @@ def update_platform_settings(
     return plat
 
 
-@router.get("/super/organizations", response_model=list[schemas.OrganizationOut])
+# 1. SUPER ADMIN: CLIENT ORGANIZATIONS
+@router.get("/super/organizations", response_model=schemas.PaginatedOrganizations)
 def list_all_organizations(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=200),
+    search: str = Query(""),
     db: Session = Depends(get_db),
     _: models.User = Depends(require_super_admin),
 ):
-    orgs = db.scalars(select(models.Organization).order_by(models.Organization.id.desc())).all()
-    return [build_org_out(db, org) for org in orgs]
+    filters = []
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                models.Organization.business_name.ilike(pattern),
+                models.Organization.owner_phone.ilike(pattern),
+                models.Organization.plan_name.ilike(pattern),
+            )
+        )
+
+    total = db.scalar(select(func.count(models.Organization.id)).where(*filters)) or 0
+    total_pages = max(1, math.ceil(total / limit))
+    offset = (page - 1) * limit
+
+    orgs = db.scalars(
+        select(models.Organization)
+        .where(*filters)
+        .order_by(models.Organization.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+
+    results: list[schemas.OrganizationOut] = []
+    for org in orgs:
+        shop_count = db.scalar(select(func.count(models.Shop.id)).where(models.Shop.organization_id == org.id)) or 0
+        user_count = db.scalar(select(func.count(models.User.id)).where(models.User.organization_id == org.id)) or 0
+        results.append(
+            schemas.OrganizationOut(
+                id=org.id,
+                business_name=org.business_name,
+                owner_phone=org.owner_phone,
+                plan_name=org.plan_name,
+                max_shops=org.max_shops,
+                is_active=org.is_active,
+                subscription_expires_at=org.subscription_expires_at,
+                days_remaining=compute_days_remaining(org.subscription_expires_at),
+                shop_count=shop_count,
+                user_count=user_count,
+                created_at=org.created_at,
+            )
+        )
+
+    return schemas.PaginatedOrganizations(
+        items=results,
+        total=total,
+        page=page,
+        limit=limit,
+        total_pages=total_pages,
+    )
 
 
 @router.post("/super/organizations", response_model=schemas.OrganizationOut, status_code=status.HTTP_201_CREATED)
@@ -343,17 +395,47 @@ def create_staff_user(
     return new_user
 
 
-@router.get("/users", response_model=list[schemas.UserOut])
+# 2. STAFF & ROLES
+@router.get("/users", response_model=schemas.PaginatedUsers)
 def list_staff_users(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=200),
+    search: str = Query(""),
     db: Session = Depends(get_db),
     current_admin: models.User = Depends(require_admin),
 ):
-    return db.scalars(
-        select(models.User)
-        .where(models.User.organization_id == current_admin.organization_id)
-        .order_by(models.User.id)
-    ).all()
+    filters = [models.User.organization_id == current_admin.organization_id]
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                models.User.full_name.ilike(pattern),
+                models.User.username.ilike(pattern),
+                models.User.role.ilike(pattern),
+            )
+        )
 
+    total = db.scalar(select(func.count(models.User.id)).where(*filters)) or 0
+    total_pages = max(1, math.ceil(total / limit))
+    offset = (page - 1) * limit
+
+    rows = db.scalars(
+        select(models.User)
+        .where(*filters)
+        .order_by(models.User.id.desc())
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    items = [schemas.UserOut.model_validate(u) for u in rows]
+
+
+    return schemas.PaginatedUsers(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        total_pages=total_pages,
+    )
 
 @router.patch("/users/{user_id}/toggle-active", response_model=schemas.UserOut)
 def toggle_user_active(
@@ -380,16 +462,48 @@ def toggle_user_active(
 
 
 # --- 3. SHOPS (WITH BRANCH LIMIT ENFORCEMENT) ---
-@router.get("/shops", response_model=list[schemas.ShopOut])
+# 3. BRANCH STORES
+@router.get("/shops", response_model=schemas.PaginatedShops)
 def list_shops(
+    page: int = Query(1, ge=1),
+    limit: int = Query(20, ge=1, le=200),
+    search: str = Query(""),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
-    stmt = select(models.Shop).where(models.Shop.organization_id == current_user.organization_id)
+    filters = [models.Shop.organization_id == current_user.organization_id]
     if current_user.role == "cashier" and current_user.shop_id:
-        stmt = stmt.where(models.Shop.id == current_user.shop_id)
-    return db.scalars(stmt.order_by(models.Shop.id)).all()
+        filters.append(models.Shop.id == current_user.shop_id)
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                models.Shop.name.ilike(pattern),
+                models.Shop.location.ilike(pattern),
+            )
+        )
 
+    total = db.scalar(select(func.count(models.Shop.id)).where(*filters)) or 0
+    total_pages = max(1, math.ceil(total / limit))
+    offset = (page - 1) * limit
+
+    rows = db.scalars(
+        select(models.Shop)
+        .where(*filters)
+        .order_by(models.Shop.id)
+        .offset(offset)
+        .limit(limit)
+    ).all()
+    items = [schemas.ShopOut.model_validate(s) for s in rows]
+
+
+    return schemas.PaginatedShops(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        total_pages=total_pages,
+    )
 
 @router.post("/shops", response_model=schemas.ShopOut, status_code=status.HTTP_201_CREATED)
 def create_shop(
@@ -430,19 +544,53 @@ def serialize_product(product: models.Product) -> schemas.ProductOut:
     out.effective_price = compute_effective_price(product)
     return out
 
-@router.get("/products", response_model=list[schemas.ProductOut])
+# 4. INVENTORY CATALOG
+@router.get("/products", response_model=schemas.PaginatedProducts)
 def list_products(
     shop_id: int = Query(...),
+    page: int = Query(1, ge=1),
+    limit: int = Query(25, ge=1, le=500),
+    search: str = Query(""),
+    low_stock_only: bool = Query(False),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
     shop = get_verified_shop(db, current_user, shop_id)
+    filters = [models.Product.shop_id == shop.id]
+
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                models.Product.name.ilike(pattern),
+                models.Product.sku.ilike(pattern),
+                models.Product.category.ilike(pattern),
+            )
+        )
+    if low_stock_only:
+        filters.append(models.Product.stock_qty <= models.Product.min_stock)
+
+    total = db.scalar(select(func.count(models.Product.id)).where(*filters)) or 0
+    total_pages = max(1, math.ceil(total / limit))
+    offset = (page - 1) * limit
+
     stmt = (
         select(models.Product)
-        .where(models.Product.shop_id == shop.id)
+        .where(*filters)
         .order_by(models.Product.id.desc())
+        .offset(offset)
+        .limit(limit)
     )
-    return [serialize_product(p) for p in db.scalars(stmt).all()]
+    items = [serialize_product(p) for p in db.scalars(stmt).all()]
+
+    return schemas.PaginatedProducts(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        total_pages=total_pages,
+    )
+
 
 @router.post("/products", response_model=schemas.ProductOut, status_code=status.HTTP_201_CREATED)
 def create_product(
@@ -643,20 +791,51 @@ def create_sale(
 
 
 
-@router.get("/sales", response_model=list[schemas.SaleOut])
+# 5. SALES LEDGER
+@router.get("/sales", response_model=schemas.PaginatedSales)
 def list_sales(
     shop_id: int = Query(...),
+    page: int = Query(1, ge=1),
+    limit: int = Query(25, ge=1, le=200),
+    search: str = Query(""),
     db: Session = Depends(get_db),
     current_user: models.User = Depends(get_current_user),
 ):
     shop = get_verified_shop(db, current_user, shop_id)
+    filters = [models.Sale.shop_id == shop.id]
+
+    if search.strip():
+        pattern = f"%{search.strip()}%"
+        filters.append(
+            or_(
+                models.Sale.receipt_number.ilike(pattern),
+                models.Sale.payment_method.ilike(pattern),
+            )
+        )
+
+    total = db.scalar(select(func.count(models.Sale.id)).where(*filters)) or 0
+    total_pages = max(1, math.ceil(total / limit))
+    offset = (page - 1) * limit
+
     stmt = (
         select(models.Sale)
         .options(selectinload(models.Sale.items))
-        .where(models.Sale.shop_id == shop.id)
+        .where(*filters)
         .order_by(models.Sale.created_at.desc())
+        .offset(offset)
+        .limit(limit)
     )
-    return db.scalars(stmt).all()
+    rows = db.scalars(stmt).all()
+    items = [schemas.SaleOut.model_validate(s) for s in rows]
+
+
+    return schemas.PaginatedSales(
+        items=items,
+        total=total,
+        page=page,
+        limit=limit,
+        total_pages=total_pages,
+    )
 
 
 # --- 6. ANALYTICS & DAILY CLOSING REPORT ---
@@ -830,3 +1009,5 @@ def apply_expiry_markdown(
     db.commit()
     db.refresh(product)
     return serialize_product(product)
+
+
