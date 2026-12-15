@@ -134,6 +134,8 @@ class SaleCreate(BaseModel):
     shop_id: int
     payment_method: str = Field(..., min_length=2, max_length=50)
     items: List[SaleItemCreate] = Field(..., min_length=1)
+    idempotency_key: str | None = Field(default=None, max_length=80)
+
 
 class SaleItemOut(BaseModel):
     id: int
@@ -249,4 +251,5 @@ class PaginatedShops(BaseModel):
     page: int
     limit: int
     total_pages: int
+
 

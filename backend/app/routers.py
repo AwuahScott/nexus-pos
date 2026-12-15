@@ -721,6 +721,19 @@ def create_sale(
 ):
     shop = get_verified_shop(db, current_user, payload.shop_id)
 
+    # Prevent duplicate receipts if an offline sync retries over a flickering connection
+    if payload.idempotency_key:
+        existing_sale = db.scalars(
+            select(models.Sale)
+            .options(selectinload(models.Sale.items))
+            .where(
+                models.Sale.shop_id == shop.id,
+                models.Sale.idempotency_key == payload.idempotency_key,
+            )
+        ).first()
+        if existing_sale:
+            return existing_sale
+
     total_amount = Decimal("0.00")
     sale_items_to_create: list[models.SaleItem] = []
 
@@ -767,6 +780,7 @@ def create_sale(
         sale = models.Sale(
             shop_id=shop.id,
             receipt_number=receipt_no,
+            idempotency_key=payload.idempotency_key,
             payment_method=payload.payment_method,
             total_amount=total_amount,
             items=sale_items_to_create,
@@ -787,6 +801,7 @@ def create_sale(
     except Exception as exc:
         db.rollback()
         raise HTTPException(status_code=500, detail=f"Checkout failed: {str(exc)}")
+
 
 
 

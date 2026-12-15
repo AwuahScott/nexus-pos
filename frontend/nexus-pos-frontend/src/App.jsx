@@ -837,6 +837,7 @@ export default function App() {
     const payload = {
       shop_id: selectedShopId,
       payment_method: paymentMethod,
+      idempotency_key: crypto.randomUUID(),
       items: cart.map((c) => ({ product_id: c.product.id, quantity: c.quantity })),
     };
     try {

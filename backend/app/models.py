@@ -113,6 +113,7 @@ class Sale(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     shop_id: Mapped[int] = mapped_column(ForeignKey("shops.id", ondelete="RESTRICT"), nullable=False, index=True)
     receipt_number: Mapped[str] = mapped_column(String(50), unique=True, nullable=False, index=True)
+    idempotency_key: Mapped[str | None] = mapped_column(String(80), unique=True, nullable=True, index=True)
     payment_method: Mapped[str] = mapped_column(String(50), nullable=False)
     total_amount: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     created_at: Mapped[datetime] = mapped_column(
