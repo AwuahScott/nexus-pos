@@ -35,6 +35,8 @@ import {
   Key,
   Sparkles,
   WifiOff,
+  ArrowLeftRight,
+  Download,
 } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:8000/api/v1';
@@ -170,6 +172,124 @@ const formatDate = (value) => {
 };
 
 /* ------------------------------------------------------------------ */
+/*  Accounting helpers: dates, number coercion, response normalisers,  */
+/*  CSV export                                                         */
+/* ------------------------------------------------------------------ */
+const localDateStr = (d = new Date()) => {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+const monthStartStr = () => {
+  const d = new Date();
+  return localDateStr(new Date(d.getFullYear(), d.getMonth(), 1));
+};
+const parseYMD = (s) => new Date(`${String(s).slice(0, 10)}T00:00:00`);
+const shortDate = (s) => {
+  const d = parseYMD(s);
+  return Number.isNaN(d.getTime()) ? String(s) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+};
+const longDate = (s) => {
+  const d = parseYMD(s);
+  return Number.isNaN(d.getTime())
+    ? String(s)
+    : d.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
+};
+
+const compactGHS = (v) => {
+  const n = Number(v) || 0;
+  const a = Math.abs(n);
+  if (a >= 1e6) return `GH₵ ${(n / 1e6).toFixed(1)}M`;
+  if (a >= 1000) return `GH₵ ${(n / 1000).toFixed(a >= 10000 ? 0 : 1)}k`;
+  return `GH₵ ${Math.round(n)}`;
+};
+
+// First value that is a finite number, otherwise 0
+const num = (...vals) => {
+  for (const v of vals) {
+    if (v !== undefined && v !== null && v !== '') {
+      const n = Number(v);
+      if (Number.isFinite(n)) return n;
+    }
+  }
+  return 0;
+};
+const hasVal = (...vals) => vals.some((v) => v !== undefined && v !== null && v !== '');
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+const normalizeTrends = (d) => {
+  const raw = [d, d?.trends, d?.items, d?.data, d?.days, d?.daily].find(Array.isArray) || [];
+  return raw.map((r) => ({
+    date: String(r.date || r.day || '').slice(0, 10),
+    revenue: num(r.revenue, r.total_revenue),
+    profit: num(r.gross_profit, r.profit, r.total_profit),
+    orders: num(r.order_count, r.orders, r.total_orders),
+  }));
+};
+
+const normalizeReport = (d) => {
+  const revenue = num(d?.gross_revenue, d?.total_revenue, d?.revenue);
+  const cogs = num(d?.cogs, d?.total_cogs, d?.cost_of_goods_sold);
+  const profit = hasVal(d?.gross_profit) ? num(d.gross_profit) : revenue - cogs;
+  const margin = hasVal(d?.profit_margin_percent, d?.profit_margin, d?.margin_percent)
+    ? num(d.profit_margin_percent, d.profit_margin, d.margin_percent)
+    : revenue > 0
+    ? (profit / revenue) * 100
+    : 0;
+  const payments = [d?.payment_breakdown, d?.payment_methods, d?.breakdown].find(Array.isArray) || [];
+  const top = [d?.top_products, d?.top_selling_products, d?.top_items].find(Array.isArray) || [];
+  return {
+    shopName: d?.shop_name || '',
+    revenue,
+    cogs,
+    profit,
+    margin,
+    discounts: num(d?.promo_discounts_given, d?.total_discounts, d?.discount_total, d?.promo_discounts, d?.total_discount),
+    orders: num(d?.total_orders, d?.order_count),
+    payments: payments.map((p) => ({
+      method: p.payment_method || p.method || 'Unknown',
+      orders: num(p.order_count, p.orders),
+      amount: num(p.total_amount, p.amount, p.revenue),
+    })),
+    top: top.map((p) => ({
+      name: p.product_name || p.name || 'Unnamed product',
+      sku: p.sku || p.product_sku || '',
+      qty: num(p.quantity_sold, p.quantity, p.qty, p.units_sold),
+      revenue: num(p.revenue, p.total_revenue, p.total_amount),
+      profit: num(p.gross_profit, p.profit),
+    })),
+  };
+};
+
+const personName = (v) => (v && typeof v === 'object' ? v.full_name || v.username || '—' : v || '—');
+
+// Spreadsheet apps run text that starts with = + - @ as a formula, so text cells get a leading apostrophe
+const csvCell = (v) => {
+  if (typeof v === 'number') return String(v);
+  let s = v == null ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+};
+
+const downloadCSV = (filename, rows) => {
+  // The BOM makes Excel open the file as UTF-8, so GH₵ and accented names display correctly
+  const csv = `\uFEFF${rows.map((r) => r.map(csvCell).join(',')).join('\r\n')}`;
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+const safeFile = (s) =>
+  String(s || 'branch')
+    .replace(/[^a-z0-9]+/gi, '_')
+    .replace(/^_+|_+$/g, '') || 'branch';
+
+/* ------------------------------------------------------------------ */
 /*  Shared class strings (full literals so Tailwind v4 can detect them) */
 /* ------------------------------------------------------------------ */
 const card = 'bg-slate-900 border border-slate-800 rounded-2xl';
@@ -238,6 +358,120 @@ const TableWrap = ({ children, minWidth = 'min-w-[640px]', footer = null, loadin
     {footer && <div className="border-t border-slate-800 px-4 py-3">{footer}</div>}
   </div>
 );
+
+/* ------------------------------------------------------------------ */
+/*  Print rules for the accounting statement. They only apply while the */
+/*  body has the "printing-report" class, so receipts and Z-reports    */
+/*  keep printing exactly as before.                                   */
+/* ------------------------------------------------------------------ */
+const PrintStyles = () => (
+  <style>{`
+    @media print {
+      @page { size: A4; margin: 14mm; }
+      body.printing-report, body.printing-report html { background: #fff !important; }
+      body.printing-report * { visibility: hidden !important; }
+      body.printing-report #printable-report,
+      body.printing-report #printable-report * { visibility: visible !important; }
+      body.printing-report #printable-report {
+        display: block !important;
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        background: #fff !important;
+        color: #000 !important;
+      }
+    }
+  `}</style>
+);
+
+/* ------------------------------------------------------------------ */
+/*  Revenue vs gross profit bar chart (pure Tailwind, no chart library) */
+/* ------------------------------------------------------------------ */
+const TrendChart = ({ data, loading }) => {
+  const n = data.length;
+  const max = Math.max(1, ...data.flatMap((d) => [d.revenue, d.profit]));
+  const barPct = (v) => (v > 0 ? Math.max(1.5, (v / max) * 100) : 0);
+  const labelEvery = n <= 8 ? 1 : n <= 16 ? 2 : 5;
+
+  return (
+    <div className={`transition-opacity ${loading ? 'opacity-60' : ''}`}>
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-1 mb-4 text-xs text-slate-400">
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500" /> Revenue
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="w-2.5 h-2.5 rounded-sm bg-amber-400" /> Gross profit
+        </span>
+      </div>
+
+      <div className="overflow-x-auto thin-scroll pb-1">
+        <div className={`flex gap-2 ${n > 8 ? 'min-w-[760px]' : 'min-w-[420px]'}`}>
+          <div className="h-56 w-16 shrink-0 flex flex-col justify-between text-right text-[10px] text-slate-500">
+            <span>{compactGHS(max)}</span>
+            <span>{compactGHS(max / 2)}</span>
+            <span>GH₵ 0</span>
+          </div>
+
+          <div className="flex-1 min-w-0">
+            <div className="relative h-56 border-b border-slate-700">
+              <div className="absolute inset-x-0 top-0 border-t border-dashed border-slate-800" />
+              <div className="absolute inset-x-0 top-1/2 border-t border-dashed border-slate-800" />
+              <div className="absolute inset-0 flex items-stretch gap-1">
+                {data.map((d, i) => (
+                  <div
+                    key={`${d.date}-${i}`}
+                    tabIndex={0}
+                    aria-label={`${longDate(d.date)}: revenue ${formatGHS(d.revenue)}, gross profit ${formatGHS(
+                      d.profit
+                    )}, ${d.orders} orders`}
+                    className="group relative flex-1 min-w-0 flex items-end justify-center gap-px rounded-t outline-none hover:bg-slate-800/50 focus-visible:bg-slate-800/50"
+                  >
+                    <div
+                      className="flex-1 max-w-[14px] rounded-t-sm bg-emerald-500"
+                      style={{ height: `${barPct(d.revenue)}%` }}
+                    />
+                    <div
+                      className="flex-1 max-w-[14px] rounded-t-sm bg-amber-400"
+                      style={{ height: `${barPct(d.profit)}%` }}
+                    />
+                    <div
+                      role="tooltip"
+                      className={`pointer-events-none hidden group-hover:block group-focus:block absolute top-1 z-20 w-48 p-3 rounded-xl bg-slate-950 border border-slate-700 shadow-xl text-left ${
+                        i < n / 2 ? 'left-0' : 'right-0'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-white mb-2">{longDate(d.date)}</div>
+                      <div className="flex justify-between gap-3 text-xs">
+                        <span className="text-emerald-400">Revenue</span>
+                        <span className="font-semibold text-white">{formatGHS(d.revenue)}</span>
+                      </div>
+                      <div className="flex justify-between gap-3 text-xs mt-1">
+                        <span className="text-amber-300">Gross profit</span>
+                        <span className="font-semibold text-white">{formatGHS(d.profit)}</span>
+                      </div>
+                      <div className="flex justify-between gap-3 text-xs mt-1">
+                        <span className="text-slate-400">Orders</span>
+                        <span className="font-semibold text-white">{d.orders}</span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="flex gap-1 mt-1.5">
+              {data.map((d, i) => (
+                <div key={`${d.date}-${i}`} className="flex-1 min-w-0 text-center text-[10px] text-slate-500">
+                  {i % labelEvery === 0 ? shortDate(d.date) : ''}
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 /* ------------------------------------------------------------------ */
 /*  Server-side pagination + search                                    */
@@ -363,14 +597,17 @@ const TAB_TITLES = {
   billing: 'Platform Billing Settings',
   pos: 'POS Terminal',
   zreport: 'Shift Closing (Z-Report)',
-  analytics: 'Analytics & KPIs',
+  analytics: 'Analytics & Reports',
   inventory: 'Inventory Catalog',
+  transfers: 'Stock Transfers',
   sales: 'Sales Ledger',
   shops: 'Branch Stores',
   staff: 'Staff & Roles',
 };
 
 const QUICK_CASH = [10, 20, 50, 100, 200];
+
+const EMPTY_TRANSFER = { from_shop_id: '', to_shop_id: '', product_id: '', quantity: '', notes: '' };
 
 export default function App() {
   // Auth
@@ -413,6 +650,28 @@ export default function App() {
   const [insightsLoading, setInsightsLoading] = useState(false);
   const [insightsError, setInsightsError] = useState('');
   const [markdownBusy, setMarkdownBusy] = useState(null);
+
+  // Profit trends + date-range accounting statement (Analytics & Reports)
+  const [trendDays, setTrendDays] = useState(7);
+  const [trends, setTrends] = useState(null);
+  const [trendsLoading, setTrendsLoading] = useState(false);
+  const [trendsError, setTrendsError] = useState('');
+  const trendSeq = useRef(0);
+  const [startDate, setStartDate] = useState(() => monthStartStr());
+  const [endDate, setEndDate] = useState(() => localDateStr());
+  const [report, setReport] = useState(null);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState('');
+  const reportSeq = useRef(0);
+
+  // Inter-branch stock transfers
+  const [newTransfer, setNewTransfer] = useState(EMPTY_TRANSFER);
+  const [transferProducts, setTransferProducts] = useState([]);
+  const [transferProductsLoading, setTransferProductsLoading] = useState(false);
+  const [transferTick, setTransferTick] = useState(0);
+  const [transferSaving, setTransferSaving] = useState(false);
+  const [transferError, setTransferError] = useState('');
+  const [transfersPage, setTransfersPage] = useState(1);
 
   // Offline-first
   const [isOnline, setIsOnline] = useState(() => navigator.onLine);
@@ -467,6 +726,7 @@ export default function App() {
     name: '',
     category: 'General',
     price: '',
+    cost_price: '0',
     stock_qty: '',
     min_stock: 5,
     discount_percent: '0',
@@ -474,7 +734,7 @@ export default function App() {
     expiry_date: '',
   });
   const [restockModal, setRestockModal] = useState(null);
-  const [editModal, setEditModal] = useState(null); // { id, sku, name, category, price, stock_qty, min_stock }
+  const [editModal, setEditModal] = useState(null); // { id, sku, name, category, price, cost_price, stock_qty, min_stock }
   const [editError, setEditError] = useState('');
   const [editSaving, setEditSaving] = useState(false);
   const [deleteModal, setDeleteModal] = useState(null); // product being deleted
@@ -576,6 +836,15 @@ export default function App() {
     apiFetch,
     onError: listError,
   });
+  // Transfer audit history (works with a plain array or a paginated { items, ... } response)
+  const transferList = usePagedList({
+    path: `/transfers?page=${transfersPage}&limit=${PAGE_LIMIT}`,
+    enabled: !!token && roleNow === 'admin' && activeTab === 'transfers',
+    page: transfersPage,
+    setPage: setTransfersPage,
+    apiFetch,
+    onError: listError,
+  });
 
   // A different branch means different products and sales: start from page 1
   useEffect(() => {
@@ -602,6 +871,10 @@ export default function App() {
     setProducts([]);
     setSales([]);
     setZReport(null);
+    setTrends(null);
+    setReport(null);
+    setNewTransfer(EMPTY_TRANSFER);
+    setTransferProducts([]);
     setSelectedShopId(null);
     setSidebarOpen(false);
     setCartOpen(false);
@@ -705,6 +978,52 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeTab, selectedShopId, token]);
 
+  // Load the 7 / 30 day revenue & profit trend when Analytics opens, the branch changes or the range is toggled
+  useEffect(() => {
+    if (!token || !selectedShopId || activeTab !== 'analytics' || currentUser?.role !== 'admin') return;
+    loadTrends(selectedShopId, trendDays);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, selectedShopId, token, trendDays]);
+
+  // Load the date-range sales & profit statement whenever the branch or either date changes
+  useEffect(() => {
+    if (!token || !selectedShopId || activeTab !== 'analytics' || currentUser?.role !== 'admin') return;
+    loadReport(selectedShopId, startDate, endDate);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, selectedShopId, token, startDate, endDate]);
+
+  // Transfers: default the source branch to the branch the admin is working in
+  useEffect(() => {
+    if (activeTab !== 'transfers' || roleNow !== 'admin' || shops.length === 0) return;
+    setNewTransfer((t) => (t.from_shop_id ? t : { ...t, from_shop_id: String(selectedShopId || shops[0].id) }));
+  }, [activeTab, roleNow, shops, selectedShopId]);
+
+  // Transfers: load the products (with live stock) of the chosen source branch
+  useEffect(() => {
+    if (!token || activeTab !== 'transfers' || roleNow !== 'admin' || !newTransfer.from_shop_id) {
+      setTransferProducts([]);
+      return;
+    }
+    let cancelled = false;
+    setTransferProductsLoading(true);
+    apiFetch(`/products?shop_id=${newTransfer.from_shop_id}&page=1&limit=500`)
+      .then((d) => {
+        if (!cancelled) setTransferProducts(itemsOf(d));
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setTransferProducts([]);
+        showToast(err.message, 'error');
+      })
+      .finally(() => {
+        if (!cancelled) setTransferProductsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, token, roleNow, newTransfer.from_shop_id, transferTick]);
+
   const loadInitialData = async () => {
     // The platform owner has no shops or products: load the console data instead
     if (currentUser?.role === 'super_admin') {
@@ -787,6 +1106,93 @@ export default function App() {
       setZLoading(false);
     }
   };
+
+  /* ---------------- Trends + accounting statement ---------------- */
+  const loadTrends = async (shopId, days) => {
+    const id = ++trendSeq.current;
+    setTrendsLoading(true);
+    setTrendsError('');
+    try {
+      const d = await apiFetch(`/analytics/trends?shop_id=${shopId}&days=${days}`);
+      if (id !== trendSeq.current) return;
+      setTrends(normalizeTrends(d));
+    } catch (err) {
+      if (id !== trendSeq.current) return;
+      setTrends([]);
+      setTrendsError(isNetworkError(err) ? 'No internet connection. Reconnect to see trends.' : err.message);
+    } finally {
+      if (id === trendSeq.current) setTrendsLoading(false);
+    }
+  };
+
+  const loadReport = async (shopId, start, end) => {
+    if (!start || !end) return;
+    if (start > end) {
+      reportSeq.current += 1;
+      setReport(null);
+      setReportLoading(false);
+      setReportError('The start date must be on or before the end date.');
+      return;
+    }
+    const id = ++reportSeq.current;
+    setReportLoading(true);
+    setReportError('');
+    try {
+      const d = await apiFetch(
+        `/reports/sales-summary?shop_id=${shopId}&start_date=${encodeURIComponent(start)}&end_date=${encodeURIComponent(end)}`
+      );
+      if (id !== reportSeq.current) return;
+      setReport(normalizeReport(d));
+    } catch (err) {
+      if (id !== reportSeq.current) return;
+      setReport(null);
+      setReportError(isNetworkError(err) ? 'No internet connection. Reconnect to run this report.' : err.message);
+    } finally {
+      if (id === reportSeq.current) setReportLoading(false);
+    }
+  };
+
+  const handlePrintReport = () => {
+    if (!report) return;
+    // Scope the print stylesheet to this statement only (see <PrintStyles />)
+    const cleanup = () => document.body.classList.remove('printing-report');
+    document.body.classList.add('printing-report');
+    window.addEventListener('afterprint', cleanup, { once: true });
+    window.print();
+  };
+
+  const handleExportReportCSV = () => {
+    if (!report) return;
+    const shopName = report.shopName || activeShopName();
+    const rows = [
+      ['Sales & Profit Statement'],
+      ['Business', businessName],
+      ['Branch', shopName],
+      ['Period', `${startDate} to ${endDate}`],
+      ['Generated', new Date().toLocaleString()],
+      [],
+      ['Summary'],
+      ['Gross Revenue (GHS)', r2(report.revenue)],
+      ['Cost of Goods Sold (GHS)', r2(report.cogs)],
+      ['Gross Profit (GHS)', r2(report.profit)],
+      ['Profit Margin (%)', r2(report.margin)],
+      ['Promo Discounts Given (GHS)', r2(report.discounts)],
+      ['Total Orders', report.orders],
+      [],
+      ['Payment Method Breakdown'],
+      ['Payment Method', 'Orders', 'Amount (GHS)'],
+      ...report.payments.map((p) => [p.method, p.orders, r2(p.amount)]),
+      [],
+      ['Top-Selling Products'],
+      ['Product', 'SKU', 'Units Sold', 'Revenue (GHS)', 'Gross Profit (GHS)'],
+      ...report.top.map((p) => [p.name, p.sku, p.qty, r2(p.revenue), r2(p.profit)]),
+    ];
+    downloadCSV(`sales-report_${safeFile(shopName)}_${startDate}_to_${endDate}.csv`, rows);
+    showToast('Report exported as CSV.');
+  };
+
+  // Name of the branch currently selected (the shell below also derives activeShop; this is for handlers)
+  const activeShopName = () => shops.find((s) => s.id === selectedShopId)?.name || '';
 
   /* ---------------- Cart helpers ---------------- */
   const addToCart = (product) => {
@@ -959,6 +1365,7 @@ export default function App() {
           name: newProduct.name.trim(),
           category: newProduct.category.trim() || 'General',
           price: Number(newProduct.price),
+          cost_price: Number(newProduct.cost_price) || 0,
           stock_qty: Number(newProduct.stock_qty),
           min_stock: Number(newProduct.min_stock),
           ...promoPayload(newProduct),
@@ -969,6 +1376,7 @@ export default function App() {
         name: '',
         category: 'General',
         price: '',
+        cost_price: '0',
         stock_qty: '',
         min_stock: 5,
         discount_percent: '0',
@@ -1001,6 +1409,68 @@ export default function App() {
       loadBranchData(selectedShopId);
     } catch (err) {
       showToast(err.message, 'error');
+    }
+  };
+
+  /* ---------------- Inter-branch stock transfers ---------------- */
+  const transferProduct = transferProducts.find((p) => String(p.id) === String(newTransfer.product_id));
+
+  const handleTransferSubmit = async (e) => {
+    e.preventDefault();
+    if (transferSaving) return;
+    const from = Number(newTransfer.from_shop_id);
+    const to = Number(newTransfer.to_shop_id);
+    const pid = Number(newTransfer.product_id);
+    const qty = Number(newTransfer.quantity);
+
+    if (!from || !to) {
+      setTransferError('Choose both a source and a destination branch.');
+      return;
+    }
+    if (from === to) {
+      setTransferError('The source and destination branches must be different.');
+      return;
+    }
+    if (!pid || !transferProduct) {
+      setTransferError('Choose the product to transfer.');
+      return;
+    }
+    if (!Number.isInteger(qty) || qty < 1) {
+      setTransferError('Enter a whole number of units (1 or more).');
+      return;
+    }
+    if (qty > transferProduct.stock_qty) {
+      setTransferError(`Only ${transferProduct.stock_qty} unit${transferProduct.stock_qty === 1 ? '' : 's'} available in the source branch.`);
+      return;
+    }
+
+    setTransferError('');
+    setTransferSaving(true);
+    try {
+      const created = await apiFetch('/transfers', {
+        method: 'POST',
+        body: JSON.stringify({
+          from_shop_id: from,
+          to_shop_id: to,
+          product_id: pid,
+          quantity: qty,
+          notes: newTransfer.notes.trim(),
+        }),
+      });
+      setNewTransfer((t) => ({ ...t, product_id: '', quantity: '', notes: '' }));
+      showToast(
+        `Transferred ${qty} × ${transferProduct.name}${created?.transfer_reference ? ` (${created.transfer_reference})` : ''}.`
+      );
+      setTransfersPage(1);
+      transferList.reload();
+      setTransferTick((n) => n + 1); // refresh the source branch stock shown in the form
+      if (selectedShopId) loadBranchData(selectedShopId);
+    } catch (err) {
+      setTransferError(
+        isNetworkError(err) ? 'No internet connection. Stock transfers can only be made while online.' : err.message
+      );
+    } finally {
+      setTransferSaving(false);
     }
   };
 
@@ -1377,6 +1847,7 @@ export default function App() {
       name: p.name,
       category: p.category || '',
       price: String(p.price),
+      cost_price: String(Number(p.cost_price) || 0),
       stock_qty: String(p.stock_qty),
       min_stock: String(p.min_stock),
       discount_percent: String(Number(p.discount_percent) || 0),
@@ -1396,6 +1867,7 @@ export default function App() {
         name: editModal.name.trim(),
         category: editModal.category.trim() || 'General',
         price: Number(editModal.price),
+        cost_price: Number(editModal.cost_price) || 0,
         stock_qty: parseInt(editModal.stock_qty, 10),
         min_stock: parseInt(editModal.min_stock, 10),
         ...promoPayload(editModal),
@@ -1536,6 +2008,15 @@ export default function App() {
       .sort((a, b) => b.qty - a.qty)
       .slice(0, 5);
   }, [sales]);
+
+  const trendTotals = useMemo(() => {
+    const rows = trends || [];
+    return {
+      revenue: rows.reduce((s, d) => s + d.revenue, 0),
+      profit: rows.reduce((s, d) => s + d.profit, 0),
+      orders: rows.reduce((s, d) => s + d.orders, 0),
+    };
+  }, [trends]);
 
   /* ================= SUBSCRIPTION LOCKED / RENEWAL REQUIRED ================= */
   if (lockout) {
@@ -1715,6 +2196,7 @@ export default function App() {
         { id: 'analytics', icon: BarChart3 },
         { id: 'insights', icon: Sparkles },
         { id: 'inventory', icon: Package, badge: lowStockCount },
+        { id: 'transfers', icon: ArrowLeftRight },
         { id: 'sales', icon: Receipt },
         { id: 'shops', icon: Store },
         { id: 'staff', icon: Users },
@@ -1919,6 +2401,8 @@ export default function App() {
 
   return (
     <div className="h-dvh bg-slate-950 text-slate-100 flex overflow-hidden tabular-nums">
+      <PrintStyles />
+
       {/* Toast */}
       {toast && (
         <div
@@ -2840,10 +3324,10 @@ export default function App() {
             </div>
           )}
 
-          {/* ===== ANALYTICS ===== */}
+          {/* ===== ANALYTICS & REPORTS ===== */}
           {activeTab === 'analytics' && isAdmin && (
             <div className="space-y-5 sm:space-y-6">
-              <PageTitle title="Analytics & KPIs" sub={`Live figures for ${activeShop?.name || 'this branch'}`} />
+              <PageTitle title="Analytics & Reports" sub={`Live figures, profit trends and accounting statements for ${activeShop?.name || 'this branch'}`} />
 
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                 <Stat label="Today's revenue" value={formatGHS(analytics.today_revenue)} tone="ok" />
@@ -2909,6 +3393,335 @@ export default function App() {
                   )}
                 </div>
               </div>
+
+              {/* ---- Revenue & gross profit trend ---- */}
+              <section className={`${card} p-4 sm:p-5 space-y-4`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-bold text-white">Revenue & profit trend</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Daily revenue against gross profit. Hover or tap a day for the exact figures.
+                    </p>
+                  </div>
+                  <div role="group" aria-label="Trend range" className="inline-flex p-1 rounded-xl bg-slate-950 border border-slate-800">
+                    {[
+                      { d: 7, label: 'Last 7 Days' },
+                      { d: 30, label: 'Last 30 Days' },
+                    ].map((o) => (
+                      <button
+                        key={o.d}
+                        type="button"
+                        aria-pressed={trendDays === o.d}
+                        onClick={() => setTrendDays(o.d)}
+                        className={`px-3.5 min-h-9 rounded-lg text-xs sm:text-sm font-semibold transition ${
+                          trendDays === o.d ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        {o.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {trendsError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{trendsError}</span>
+                  </div>
+                )}
+
+                {!trends && !trendsError ? (
+                  <div className="py-12 text-center text-sm text-slate-400">
+                    {selectedShopId ? 'Loading trend…' : 'Select a branch to see its trend.'}
+                  </div>
+                ) : trends && trends.length > 0 ? (
+                  <>
+                    <div className="grid grid-cols-3 gap-3">
+                      <div className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5">
+                        <div className="text-[11px] text-slate-500">Revenue ({trendDays} days)</div>
+                        <div className="text-sm sm:text-lg font-extrabold text-emerald-400 break-words">
+                          {formatGHS(trendTotals.revenue)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5">
+                        <div className="text-[11px] text-slate-500">Gross profit</div>
+                        <div className="text-sm sm:text-lg font-extrabold text-amber-300 break-words">
+                          {formatGHS(trendTotals.profit)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2.5">
+                        <div className="text-[11px] text-slate-500">Orders</div>
+                        <div className="text-sm sm:text-lg font-extrabold text-white">{trendTotals.orders}</div>
+                      </div>
+                    </div>
+                    <TrendChart data={trends} loading={trendsLoading} />
+                  </>
+                ) : trends && !trendsError ? (
+                  <div className="py-12 text-center text-sm text-slate-400">
+                    No sales in the last {trendDays} days yet.
+                  </div>
+                ) : null}
+              </section>
+
+              {/* ---- Date-range sales & profit statement ---- */}
+              <section className="space-y-4">
+                <PageTitle title="Sales & profit statement" sub="Pick a period to see revenue, cost of goods and gross profit">
+                  <button onClick={handlePrintReport} disabled={!report || reportLoading} className={btnPrimary}>
+                    <Printer className="w-4 h-4" /> Print Statement
+                  </button>
+                  <button onClick={handleExportReportCSV} disabled={!report || reportLoading} className={btnGhost}>
+                    <Download className="w-4 h-4" /> Export CSV (Excel)
+                  </button>
+                </PageTitle>
+
+                <div className={`${card} p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end`}>
+                  <Field label="Start date">
+                    <input
+                      type="date"
+                      value={startDate}
+                      max={endDate || undefined}
+                      onChange={(e) => setStartDate(e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <Field label="End date">
+                    <input
+                      type="date"
+                      value={endDate}
+                      min={startDate || undefined}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className={inputCls}
+                    />
+                  </Field>
+                  <button
+                    type="button"
+                    onClick={() => selectedShopId && loadReport(selectedShopId, startDate, endDate)}
+                    disabled={reportLoading || !selectedShopId}
+                    className={btnGhost}
+                  >
+                    <RefreshCw className={`w-4 h-4 ${reportLoading ? 'animate-spin' : ''}`} /> Refresh
+                  </button>
+                </div>
+
+                {reportError && (
+                  <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{reportError}</span>
+                  </div>
+                )}
+
+                {!report && !reportError && (
+                  <div className={`${card} p-10 text-center text-sm text-slate-400`}>
+                    {reportLoading
+                      ? 'Building your statement…'
+                      : selectedShopId
+                      ? 'Choose a start and end date to build the statement.'
+                      : 'Select a branch to build its statement.'}
+                  </div>
+                )}
+
+                {report && (
+                  <div className={`space-y-4 transition-opacity ${reportLoading ? 'opacity-60' : ''}`}>
+                    <p className="text-sm text-slate-400">
+                      {activeShop?.name || report.shopName} · {formatDate(startDate)} to {formatDate(endDate)} ·{' '}
+                      {report.orders} order{report.orders === 1 ? '' : 's'}
+                    </p>
+
+                    <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
+                      <Stat label="Gross revenue" value={formatGHS(report.revenue)} tone="ok" />
+                      <Stat label="Cost of goods sold (COGS)" value={formatGHS(report.cogs)} />
+                      <Stat
+                        label="Gross profit"
+                        value={formatGHS(report.profit)}
+                        tone={report.profit < 0 ? 'danger' : 'warn'}
+                      />
+                      <Stat
+                        label="Profit margin"
+                        value={`${report.margin.toFixed(1)}%`}
+                        tone={report.margin < 0 ? 'danger' : 'info'}
+                        hint="Gross profit ÷ revenue"
+                      />
+                      <Stat label="Promo discounts given" value={formatGHS(report.discounts)} />
+                    </div>
+
+                    {report.cogs === 0 && report.revenue > 0 && (
+                      <div className="px-4 py-3 rounded-xl bg-amber-400/10 border border-amber-400/30 text-amber-200 text-sm">
+                        COGS is GH₵ 0.00, so profit equals revenue. Add each product’s cost price in Inventory Catalog
+                        for accurate margins.
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+                      <div className={`${card} p-4 sm:p-5 lg:col-span-2`}>
+                        <h3 className="font-bold text-white mb-4">Payment method breakdown</h3>
+                        {report.payments.length === 0 ? (
+                          <p className="text-sm text-slate-500">No sales in this period.</p>
+                        ) : (
+                          <div className="space-y-3.5">
+                            {report.payments.map((p) => {
+                              const pct = report.revenue > 0 ? Math.min(100, (p.amount / report.revenue) * 100) : 0;
+                              return (
+                                <div key={p.method}>
+                                  <div className="flex justify-between gap-3 text-sm">
+                                    <span className="font-semibold text-white">
+                                      {p.method} <span className="font-normal text-slate-500">({p.orders})</span>
+                                    </span>
+                                    <span className="text-slate-400">{formatGHS(p.amount)}</span>
+                                  </div>
+                                  <div className="h-2 rounded-full bg-slate-800 mt-1.5">
+                                    <div className="h-2 rounded-full bg-indigo-400" style={{ width: `${pct}%` }} />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="lg:col-span-3">
+                        <TableWrap minWidth="min-w-[560px]">
+                          <thead className="bg-slate-950/60 text-slate-400 text-xs">
+                            <tr>
+                              <th className={thCls}>Top-selling product</th>
+                              <th className={`${thCls} text-right`}>Units</th>
+                              <th className={`${thCls} text-right`}>Revenue</th>
+                              <th className={`${thCls} text-right`}>Gross profit</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-800">
+                            {report.top.length === 0 && (
+                              <tr>
+                                <td colSpan={4} className="px-4 py-10 text-center text-slate-500">
+                                  No products sold in this period.
+                                </td>
+                              </tr>
+                            )}
+                            {report.top.map((p, i) => (
+                              <tr key={`${p.sku}-${p.name}-${i}`}>
+                                <td className={tdCls}>
+                                  <div className="font-semibold text-white">{p.name}</div>
+                                  {p.sku && <div className="text-xs text-slate-500 font-mono">{p.sku}</div>}
+                                </td>
+                                <td className={`${tdCls} text-right font-semibold`}>{p.qty}</td>
+                                <td className={`${tdCls} text-right text-emerald-400 font-semibold`}>
+                                  {formatGHS(p.revenue)}
+                                </td>
+                                <td
+                                  className={`${tdCls} text-right font-semibold ${
+                                    p.profit < 0 ? 'text-rose-400' : 'text-amber-300'
+                                  }`}
+                                >
+                                  {formatGHS(p.profit)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </TableWrap>
+                      </div>
+                    </div>
+
+                    {/* Printable A4 accounting statement (hidden on screen, shown only when printing) */}
+                    <div id="printable-report" className="hidden" style={{ fontFamily: 'Arial, Helvetica, sans-serif', fontSize: 12 }}>
+                      <div style={{ borderBottom: '2px solid #000', paddingBottom: 10, marginBottom: 14 }}>
+                        <div style={{ fontSize: 20, fontWeight: 700 }}>{businessName || 'NexusPOS'}</div>
+                        <div style={{ fontSize: 15, fontWeight: 700, marginTop: 2 }}>Sales & Profit Statement</div>
+                        <div style={{ marginTop: 6 }}>Branch: {activeShop?.name || report.shopName || '—'}</div>
+                        <div>
+                          Period: {formatDate(startDate)} to {formatDate(endDate)}
+                        </div>
+                        <div>
+                          Printed {new Date().toLocaleString()} by {currentUser.full_name}
+                        </div>
+                      </div>
+
+                      <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 18 }}>
+                        <tbody>
+                          {[
+                            ['Gross revenue', formatGHS(report.revenue)],
+                            ['Cost of goods sold (COGS)', formatGHS(report.cogs)],
+                            ['Gross profit', formatGHS(report.profit)],
+                            ['Profit margin', `${report.margin.toFixed(1)}%`],
+                            ['Promo discounts given', formatGHS(report.discounts)],
+                            ['Total orders', String(report.orders)],
+                          ].map(([label, value], i) => (
+                            <tr key={label}>
+                              <td style={{ padding: '5px 0', borderBottom: '1px solid #bbb', fontWeight: i === 2 ? 700 : 400 }}>
+                                {label}
+                              </td>
+                              <td
+                                style={{
+                                  padding: '5px 0',
+                                  borderBottom: '1px solid #bbb',
+                                  textAlign: 'right',
+                                  fontWeight: i === 2 ? 700 : 400,
+                                }}
+                              >
+                                {value}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+
+                      <div style={{ fontWeight: 700, marginBottom: 4 }}>Payment method breakdown</div>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', marginBottom: 18 }}>
+                        <thead>
+                          <tr>
+                            <th style={{ textAlign: 'left', padding: '4px 0', borderBottom: '1px solid #000' }}>Method</th>
+                            <th style={{ textAlign: 'right', padding: '4px 0', borderBottom: '1px solid #000' }}>Orders</th>
+                            <th style={{ textAlign: 'right', padding: '4px 0', borderBottom: '1px solid #000' }}>Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.payments.map((p) => (
+                            <tr key={p.method}>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd' }}>{p.method}</td>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd', textAlign: 'right' }}>{p.orders}</td>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd', textAlign: 'right' }}>
+                                {formatGHS(p.amount)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+
+                      <div style={{ fontWeight: 700, marginBottom: 4 }}>Top-selling products</div>
+                      <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                        <thead>
+                          <tr>
+                            <th style={{ textAlign: 'left', padding: '4px 0', borderBottom: '1px solid #000' }}>Product</th>
+                            <th style={{ textAlign: 'right', padding: '4px 0', borderBottom: '1px solid #000' }}>Units</th>
+                            <th style={{ textAlign: 'right', padding: '4px 0', borderBottom: '1px solid #000' }}>Revenue</th>
+                            <th style={{ textAlign: 'right', padding: '4px 0', borderBottom: '1px solid #000' }}>Gross profit</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {report.top.map((p, i) => (
+                            <tr key={`${p.sku}-${p.name}-${i}`}>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd' }}>
+                                {p.name}
+                                {p.sku ? ` (${p.sku})` : ''}
+                              </td>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd', textAlign: 'right' }}>{p.qty}</td>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd', textAlign: 'right' }}>
+                                {formatGHS(p.revenue)}
+                              </td>
+                              <td style={{ padding: '4px 0', borderBottom: '1px solid #ddd', textAlign: 'right' }}>
+                                {formatGHS(p.profit)}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+
+                      <div style={{ display: 'flex', gap: 40, marginTop: 48 }}>
+                        <div style={{ flex: 1, borderTop: '1px solid #000', paddingTop: 4 }}>Prepared by</div>
+                        <div style={{ flex: 1, borderTop: '1px solid #000', paddingTop: 4 }}>Approved by</div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </section>
             </div>
           )}
 
@@ -2953,7 +3766,7 @@ export default function App() {
                     className={inputCls}
                   />
                 </Field>
-                <Field label="Price (GH₵)" className="lg:col-span-1">
+                <Field label="Selling Price (GH₵)" className="lg:col-span-2">
                   <input
                     type="number"
                     step="0.01"
@@ -2962,6 +3775,17 @@ export default function App() {
                     required
                     value={newProduct.price}
                     onChange={(e) => setNewProduct({ ...newProduct, price: e.target.value })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="Wholesale / Cost Price (GH₵)" className="lg:col-span-2">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    inputMode="decimal"
+                    value={newProduct.cost_price}
+                    onChange={(e) => setNewProduct({ ...newProduct, cost_price: e.target.value })}
                     className={inputCls}
                   />
                 </Field>
@@ -2976,7 +3800,7 @@ export default function App() {
                     className={inputCls}
                   />
                 </Field>
-                <Field label="Alert at" className="lg:col-span-1">
+                <Field label="Alert at" className="lg:col-span-2">
                   <input
                     type="number"
                     min="0"
@@ -3014,7 +3838,7 @@ export default function App() {
                     className={inputCls}
                   />
                 </Field>
-                <button type="submit" className={`${btnPrimary} sm:col-span-2 lg:col-span-4`}>
+                <button type="submit" className={`${btnPrimary} sm:col-span-2 lg:col-span-12`}>
                   <Plus className="w-4 h-4" /> Add item
                 </button>
               </form>
@@ -3029,7 +3853,7 @@ export default function App() {
               />
 
               <TableWrap
-                minWidth="min-w-[880px]"
+                minWidth="min-w-[960px]"
                 loading={prodList.loading}
                 footer={<PaginationBar data={prodList.data} loading={prodList.loading} onPage={setProdPage} />}
               >
@@ -3038,6 +3862,7 @@ export default function App() {
                     <th className={thCls}>SKU</th>
                     <th className={thCls}>Product</th>
                     <th className={thCls}>Category</th>
+                    <th className={thCls}>Cost</th>
                     <th className={thCls}>Price</th>
                     <th className={thCls}>In stock</th>
                     <th className={thCls}>Status</th>
@@ -3047,7 +3872,7 @@ export default function App() {
                 <tbody className="divide-y divide-slate-800">
                   {prodList.data.items.length === 0 && (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                      <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
                         {prodList.loading
                           ? 'Loading products…'
                           : prodSearch.trim()
@@ -3075,6 +3900,7 @@ export default function App() {
                           )}
                         </td>
                         <td className={`${tdCls} text-slate-400`}>{p.category}</td>
+                        <td className={`${tdCls} text-slate-300`}>{formatGHS(p.cost_price)}</td>
                         <td className={`${tdCls} font-semibold text-emerald-400`}>
                           {formatGHS(effPrice(p))}
                           {hasPromo(p) && (
@@ -3121,6 +3947,204 @@ export default function App() {
                   })}
                 </tbody>
               </TableWrap>
+            </div>
+          )}
+
+          {/* ===== STOCK TRANSFERS ===== */}
+          {activeTab === 'transfers' && isAdmin && (
+            <div className="space-y-5 sm:space-y-6">
+              <PageTitle
+                title="Stock Transfers"
+                sub="Move stock between your branches. Stock is deducted from one branch and added to the other in a single step."
+              >
+                <button onClick={transferList.reload} disabled={transferList.loading} className={btnGhost}>
+                  <RefreshCw className={`w-4 h-4 ${transferList.loading ? 'animate-spin' : ''}`} /> Refresh
+                </button>
+              </PageTitle>
+
+              {shops.length < 2 ? (
+                <div className={`${card} p-8 text-center text-sm text-slate-400`}>
+                  You need at least two branches to transfer stock. Create another one in Branch Stores.
+                </div>
+              ) : (
+                <form onSubmit={handleTransferSubmit} className={`${card} p-4 sm:p-5 space-y-4`}>
+                  {transferError && (
+                    <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-sm flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{transferError}</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end">
+                    <Field label="From branch" className="lg:col-span-3">
+                      <select
+                        required
+                        value={newTransfer.from_shop_id}
+                        onChange={(e) => {
+                          const from = e.target.value;
+                          setTransferError('');
+                          setNewTransfer((t) => ({
+                            ...t,
+                            from_shop_id: from,
+                            to_shop_id: t.to_shop_id === from ? '' : t.to_shop_id,
+                            product_id: '',
+                            quantity: '',
+                          }));
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">Choose source branch…</option>
+                        {shops.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field label="To branch" className="lg:col-span-3">
+                      <select
+                        required
+                        value={newTransfer.to_shop_id}
+                        onChange={(e) => {
+                          setTransferError('');
+                          setNewTransfer({ ...newTransfer, to_shop_id: e.target.value });
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">Choose destination branch…</option>
+                        {shops
+                          .filter((s) => String(s.id) !== String(newTransfer.from_shop_id))
+                          .map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.name}
+                            </option>
+                          ))}
+                      </select>
+                    </Field>
+                    <Field label="Product" className="sm:col-span-2 lg:col-span-4">
+                      <select
+                        required
+                        disabled={!newTransfer.from_shop_id || transferProductsLoading}
+                        value={newTransfer.product_id}
+                        onChange={(e) => {
+                          setTransferError('');
+                          setNewTransfer({ ...newTransfer, product_id: e.target.value, quantity: '' });
+                        }}
+                        className={inputCls}
+                      >
+                        <option value="">
+                          {!newTransfer.from_shop_id
+                            ? 'Choose a source branch first'
+                            : transferProductsLoading
+                            ? 'Loading products…'
+                            : transferProducts.length === 0
+                            ? 'No products in this branch'
+                            : 'Choose product…'}
+                        </option>
+                        {transferProducts.map((p) => (
+                          <option key={p.id} value={p.id} disabled={p.stock_qty <= 0}>
+                            {p.name} ({p.sku}) · {p.stock_qty} in stock
+                          </option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field
+                      label={transferProduct ? `Quantity (max ${transferProduct.stock_qty})` : 'Quantity'}
+                      className="lg:col-span-2"
+                    >
+                      <input
+                        type="number"
+                        required
+                        min="1"
+                        max={transferProduct ? transferProduct.stock_qty : undefined}
+                        step="1"
+                        inputMode="numeric"
+                        disabled={!transferProduct}
+                        value={newTransfer.quantity}
+                        onChange={(e) => {
+                          setTransferError('');
+                          setNewTransfer({ ...newTransfer, quantity: e.target.value });
+                        }}
+                        className={inputCls}
+                      />
+                    </Field>
+                    <Field label="Notes (optional)" className="sm:col-span-2 lg:col-span-12">
+                      <input
+                        type="text"
+                        maxLength={200}
+                        placeholder="e.g. Restocking Odumase branch"
+                        value={newTransfer.notes}
+                        onChange={(e) => setNewTransfer({ ...newTransfer, notes: e.target.value })}
+                        className={inputCls}
+                      />
+                    </Field>
+                  </div>
+
+                  <button type="submit" disabled={transferSaving} className={`${btnPrimary} w-full sm:w-auto`}>
+                    <ArrowLeftRight className="w-4 h-4" /> {transferSaving ? 'Transferring…' : 'Transfer stock'}
+                  </button>
+                </form>
+              )}
+
+              <div>
+                <h3 className="font-bold text-white mb-3">Transfer history</h3>
+                <TableWrap
+                  minWidth="min-w-[1000px]"
+                  loading={transferList.loading}
+                  footer={
+                    <PaginationBar data={transferList.data} loading={transferList.loading} onPage={setTransfersPage} />
+                  }
+                >
+                  <thead className="bg-slate-950/60 text-slate-400 text-xs">
+                    <tr>
+                      <th className={thCls}>Reference</th>
+                      <th className={thCls}>Date</th>
+                      <th className={thCls}>Product</th>
+                      <th className={thCls}>Route</th>
+                      <th className={`${thCls} text-right`}>Qty</th>
+                      <th className={thCls}>Created by</th>
+                      <th className={thCls}>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800">
+                    {transferList.data.items.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="px-4 py-10 text-center text-slate-500">
+                          {transferList.loading
+                            ? 'Loading transfers…'
+                            : 'No transfers yet. Completed transfers are listed here as an audit trail.'}
+                        </td>
+                      </tr>
+                    )}
+                    {transferList.data.items.map((t) => (
+                      <tr key={t.id ?? t.transfer_reference}>
+                        <td className={`${tdCls} font-mono text-xs text-emerald-400`}>{t.transfer_reference}</td>
+                        <td className={`${tdCls} text-xs text-slate-400`}>
+                          {t.created_at ? new Date(t.created_at).toLocaleString() : '—'}
+                        </td>
+                        <td className={tdCls}>
+                          <div className="font-semibold text-white">{t.product_name ?? t.product?.name ?? '—'}</div>
+                          <div className="text-xs text-slate-500 font-mono">
+                            {t.product_sku ?? t.sku ?? t.product?.sku ?? ''}
+                          </div>
+                        </td>
+                        <td className={tdCls}>
+                          <span className="inline-flex items-center gap-2 text-slate-200">
+                            {t.from_shop_name}
+                            <ArrowLeftRight className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                            {t.to_shop_name}
+                          </span>
+                        </td>
+                        <td className={`${tdCls} text-right font-extrabold text-white`}>{t.quantity}</td>
+                        <td className={`${tdCls} text-slate-300`}>{personName(t.created_by ?? t.created_by_name)}</td>
+                        <td className={`${tdCls} text-slate-400 max-w-[18rem] truncate`} title={t.notes || undefined}>
+                          {t.notes || '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </TableWrap>
+              </div>
             </div>
           )}
 
@@ -3865,7 +4889,7 @@ export default function App() {
                   className={inputCls}
                 />
               </Field>
-              <Field label="Price (GH₵)">
+              <Field label="Selling Price (GH₵)">
                 <input
                   type="number"
                   step="0.01"
@@ -3877,6 +4901,22 @@ export default function App() {
                   className={inputCls}
                 />
               </Field>
+              <Field label="Wholesale / Cost Price (GH₵)">
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  inputMode="decimal"
+                  value={editModal.cost_price}
+                  onChange={(e) => setEditModal({ ...editModal, cost_price: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              {Number(editModal.cost_price) > Number(editModal.price) && Number(editModal.price) > 0 && (
+                <p className="sm:col-span-2 text-xs text-amber-300">
+                  The cost price is higher than the selling price, so each sale will record a loss.
+                </p>
+              )}
               <Field label="Quantity in stock">
                 <input
                   type="number"
@@ -3888,7 +4928,7 @@ export default function App() {
                   className={inputCls}
                 />
               </Field>
-              <Field label="Low-stock alert at" className="sm:col-span-2">
+              <Field label="Low-stock alert at">
                 <input
                   type="number"
                   min="0"

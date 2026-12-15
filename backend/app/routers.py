@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone,date
 from decimal import Decimal
 from app.ml_engine import compute_effective_price, generate_retail_insights
 import math
@@ -604,6 +604,7 @@ def create_product(
         sku=payload.sku.strip(),
         name=payload.name.strip(),
         category=payload.category.strip(),
+        cost_price=payload.cost_price,
         price=payload.price,
         stock_qty=payload.stock_qty,
         min_stock=payload.min_stock,
@@ -641,6 +642,7 @@ def update_product(
     product.sku = payload.sku.strip()
     product.name = payload.name.strip()
     product.category = payload.category.strip()
+    product.cost_price = payload.cost_price
     product.price = payload.price
     product.stock_qty = payload.stock_qty
     product.min_stock = payload.min_stock
@@ -1025,4 +1027,273 @@ def apply_expiry_markdown(
     db.refresh(product)
     return serialize_product(product)
 
+# --- 7. ATOMIC INTER-BRANCH STOCK TRANSFERS (ZERO DUPLICATES) ---
+@router.post("/transfers", response_model=schemas.StockTransferOut, status_code=status.HTTP_201_CREATED)
+def transfer_stock_between_branches(
+    payload: schemas.StockTransferCreate,
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    if payload.from_shop_id == payload.to_shop_id:
+        raise HTTPException(status_code=400, detail="Source and destination branches must be different.")
+
+    from_shop = get_verified_shop(db, current_admin, payload.from_shop_id)
+    to_shop = get_verified_shop(db, current_admin, payload.to_shop_id)
+
+    try:
+        # Lock source product row to prevent concurrent over-transfers
+        source_product = db.scalars(
+            select(models.Product)
+            .where(
+                models.Product.id == payload.product_id,
+                models.Product.shop_id == from_shop.id,
+            )
+            .with_for_update()
+        ).first()
+
+        if not source_product:
+            raise HTTPException(status_code=404, detail="Product not found in the source branch.")
+        if source_product.stock_qty < payload.quantity:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Insufficient stock in {from_shop.name} (Available: {source_product.stock_qty}).",
+            )
+
+        # Deduct from source branch
+        source_product.stock_qty -= payload.quantity
+
+        # Match destination product strictly by SKU (or create once if missing — never duplicates)
+        dest_product = db.scalars(
+            select(models.Product)
+            .where(
+                models.Product.shop_id == to_shop.id,
+                func.lower(models.Product.sku) == source_product.sku.lower(),
+            )
+            .with_for_update()
+        ).first()
+
+        if dest_product:
+            dest_product.stock_qty += payload.quantity
+        else:
+            dest_product = models.Product(
+                shop_id=to_shop.id,
+                sku=source_product.sku,
+                name=source_product.name,
+                category=source_product.category,
+                cost_price=source_product.cost_price,
+                price=source_product.price,
+                stock_qty=payload.quantity,
+                min_stock=source_product.min_stock,
+                discount_percent=source_product.discount_percent,
+                promo_expires_at=source_product.promo_expires_at,
+                expiry_date=source_product.expiry_date,
+            )
+            db.add(dest_product)
+
+        ref = f"TRF-{datetime.now(timezone.utc).strftime('%Y%m%d')}-{uuid.uuid4().hex[:5].upper()}"
+        transfer = models.StockTransfer(
+            organization_id=current_admin.organization_id,
+            transfer_reference=ref,
+            from_shop_id=from_shop.id,
+            to_shop_id=to_shop.id,
+            sku=source_product.sku,
+            product_name=source_product.name,
+            quantity=payload.quantity,
+            notes=payload.notes.strip(),
+            created_by=current_admin.full_name,
+        )
+        db.add(transfer)
+        db.commit()
+        db.refresh(transfer)
+
+        return schemas.StockTransferOut(
+            id=transfer.id,
+            transfer_reference=transfer.transfer_reference,
+            from_shop_id=from_shop.id,
+            from_shop_name=from_shop.name,
+            to_shop_id=to_shop.id,
+            to_shop_name=to_shop.name,
+            sku=transfer.sku,
+            product_name=transfer.product_name,
+            quantity=transfer.quantity,
+            notes=transfer.notes,
+            created_by=transfer.created_by,
+            created_at=transfer.created_at,
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        raise HTTPException(status_code=500, detail=f"Transfer failed: {str(exc)}")
+
+@router.get("/transfers", response_model=list[schemas.StockTransferOut])
+def list_stock_transfers(
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    shops = db.scalars(
+        select(models.Shop).where(models.Shop.organization_id == current_admin.organization_id)
+    ).all()
+    shop_map = {s.id: s.name for s in shops}
+
+    transfers = db.scalars(
+        select(models.StockTransfer)
+        .where(models.StockTransfer.organization_id == current_admin.organization_id)
+        .order_by(models.StockTransfer.created_at.desc())
+        .limit(50)
+    ).all()
+
+    return [
+        schemas.StockTransferOut(
+            id=t.id,
+            transfer_reference=t.transfer_reference,
+            from_shop_id=t.from_shop_id,
+            from_shop_name=shop_map.get(t.from_shop_id, f"Branch #{t.from_shop_id}"),
+            to_shop_id=t.to_shop_id,
+            to_shop_name=shop_map.get(t.to_shop_id, f"Branch #{t.to_shop_id}"),
+            sku=t.sku,
+            product_name=t.product_name,
+            quantity=t.quantity,
+            notes=t.notes,
+            created_by=t.created_by,
+            created_at=t.created_at,
+        )
+        for t in transfers
+    ]
+
+# --- 8. GRAPHICAL REVENUE & GROSS PROFIT TRENDS ---
+@router.get("/analytics/trends", response_model=list[schemas.DailyTrendPoint])
+def get_sales_trends(
+    shop_id: int = Query(...),
+    days: int = Query(7, ge=7, le=60),
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    shop = get_verified_shop(db, current_admin, shop_id)
+    today = datetime.now(timezone.utc).date()
+    start_day = today - timedelta(days=days - 1)
+    start_dt = datetime.combine(start_day, datetime.min.time(), tzinfo=timezone.utc)
+
+    sales = db.scalars(
+        select(models.Sale)
+        .options(selectinload(models.Sale.items))
+        .where(models.Sale.shop_id == shop.id, models.Sale.created_at >= start_dt)
+    ).all()
+
+    buckets: dict[str, dict] = {}
+    for i in range(days):
+        d_str = (start_day + timedelta(days=i)).isoformat()
+        buckets[d_str] = {"revenue": Decimal("0.00"), "profit": Decimal("0.00"), "orders": 0}
+
+    for s in sales:
+        s_date = s.created_at.date().isoformat()
+        if s_date in buckets:
+            buckets[s_date]["revenue"] += s.total_amount
+            buckets[s_date]["orders"] += 1
+            cogs = sum((item.unit_cost * item.quantity for item in s.items), Decimal("0.00"))
+            buckets[s_date]["profit"] += (s.total_amount - cogs)
+
+    return [
+        schemas.DailyTrendPoint(
+            date=d_str,
+            revenue=vals["revenue"],
+            gross_profit=vals["profit"],
+            order_count=vals["orders"],
+        )
+        for d_str, vals in buckets.items()
+    ]
+
+# --- 9. DATE-RANGE ACCOUNTING & PROFIT REPORT ---
+@router.get("/reports/sales-summary", response_model=schemas.DateRangeReportResponse)
+def get_date_range_accounting_report(
+    shop_id: int = Query(...),
+    start_date: date = Query(...),
+    end_date: date = Query(...),
+    db: Session = Depends(get_db),
+    current_admin: models.User = Depends(require_admin),
+):
+    if end_date < start_date:
+        raise HTTPException(status_code=400, detail="End date cannot be earlier than start date.")
+
+    shop = get_verified_shop(db, current_admin, shop_id)
+    start_dt = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
+    end_dt = datetime.combine(end_date, datetime.max.time(), tzinfo=timezone.utc)
+
+    sales = db.scalars(
+        select(models.Sale)
+        .options(selectinload(models.Sale.items))
+        .where(
+            models.Sale.shop_id == shop.id,
+            models.Sale.created_at >= start_dt,
+            models.Sale.created_at <= end_dt,
+        )
+    ).all()
+
+    gross_revenue = Decimal("0.00")
+    total_discounts = Decimal("0.00")
+    total_cogs = Decimal("0.00")
+    pay_map: dict[str, dict] = {}
+    prod_map: dict[str, dict] = {}
+
+    for s in sales:
+        gross_revenue += s.total_amount
+        pm = pay_map.setdefault(s.payment_method, {"count": 0, "amount": Decimal("0.00")})
+        pm["count"] += 1
+        pm["amount"] += s.total_amount
+
+        for item in s.items:
+            line_rev = item.unit_price * item.quantity
+            line_cost = item.unit_cost * item.quantity
+            total_discounts += item.discount_amount
+            total_cogs += line_cost
+
+            p_entry = prod_map.setdefault(
+                item.product_name,
+                {"qty": 0, "rev": Decimal("0.00"), "profit": Decimal("0.00")},
+            )
+            p_entry["qty"] += item.quantity
+            p_entry["rev"] += line_rev
+            p_entry["profit"] += (line_rev - line_cost)
+
+    gross_profit = gross_revenue - total_cogs
+    margin = round(float((gross_profit / gross_revenue) * 100), 1) if gross_revenue > 0 else 0.0
+
+    payment_breakdown = [
+        schemas.PaymentBreakdownItem(
+            payment_method=method,
+            order_count=vals["count"],
+            total_amount=vals["amount"],
+        )
+        for method, vals in pay_map.items()
+    ]
+
+    top_products = sorted(
+        [
+            schemas.TopProductMetric(
+                product_name=name,
+                units_sold=vals["qty"],
+                revenue=vals["rev"],
+                gross_profit=vals["profit"],
+            )
+            for name, vals in prod_map.items()
+        ],
+        key=lambda x: x.revenue,
+        reverse=True,
+    )[:10]
+
+    return schemas.DateRangeReportResponse(
+        shop_id=shop.id,
+        shop_name=shop.name,
+        start_date=start_date.isoformat(),
+        end_date=end_date.isoformat(),
+        total_orders=len(sales),
+        gross_revenue=gross_revenue,
+        total_discounts=total_discounts,
+        total_cogs=total_cogs,
+        gross_profit=gross_profit,
+        profit_margin_percent=margin,
+        payment_breakdown=payment_breakdown,
+        top_products=top_products,
+    )
 

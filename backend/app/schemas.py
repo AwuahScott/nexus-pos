@@ -96,6 +96,7 @@ class ProductCreate(BaseModel):
     sku: str = Field(..., min_length=2, max_length=50)
     name: str = Field(..., min_length=2, max_length=200)
     category: str = Field(..., min_length=2, max_length=80)
+    cost_price: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=10, decimal_places=2)
     price: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2)
     stock_qty: int = Field(..., ge=0)
     min_stock: int = Field(default=5, ge=0)
@@ -108,6 +109,7 @@ class ProductUpdate(BaseModel):
     sku: str = Field(..., min_length=2, max_length=50)
     name: str = Field(..., min_length=2, max_length=200)
     category: str = Field(..., min_length=2, max_length=80)
+    cost_price: Decimal = Field(default=Decimal("0.00"), ge=0, max_digits=10, decimal_places=2)
     price: Decimal = Field(..., gt=0, max_digits=10, decimal_places=2)
     stock_qty: int = Field(..., ge=0)
     min_stock: int = Field(default=5, ge=0)
@@ -143,6 +145,7 @@ class SaleItemOut(BaseModel):
     product_name: str
     quantity: int
     unit_price: Decimal
+    unit_cost: Decimal = Decimal("0.00")
     discount_amount: Decimal
     model_config = ConfigDict(from_attributes=True)
 
@@ -251,5 +254,54 @@ class PaginatedShops(BaseModel):
     page: int
     limit: int
     total_pages: int
+
+# --- INTER-BRANCH STOCK TRANSFER SCHEMAS ---
+class StockTransferCreate(BaseModel):
+    from_shop_id: int
+    to_shop_id: int
+    product_id: int
+    quantity: int = Field(..., gt=0)
+    notes: str = Field(default="", max_length=255)
+
+class StockTransferOut(BaseModel):
+    id: int
+    transfer_reference: str
+    from_shop_id: int
+    from_shop_name: str
+    to_shop_id: int
+    to_shop_name: str
+    sku: str
+    product_name: str
+    quantity: int
+    notes: str
+    created_by: str
+    created_at: datetime
+
+# --- GRAPHICAL TRENDS & DATE-RANGE ACCOUNTING REPORT ---
+class DailyTrendPoint(BaseModel):
+    date: str
+    revenue: Decimal
+    gross_profit: Decimal
+    order_count: int
+
+class TopProductMetric(BaseModel):
+    product_name: str
+    units_sold: int
+    revenue: Decimal
+    gross_profit: Decimal
+
+class DateRangeReportResponse(BaseModel):
+    shop_id: int
+    shop_name: str
+    start_date: str
+    end_date: str
+    total_orders: int
+    gross_revenue: Decimal
+    total_discounts: Decimal
+    total_cogs: Decimal
+    gross_profit: Decimal
+    profit_margin_percent: float
+    payment_breakdown: List[PaymentBreakdownItem]
+    top_products: List[TopProductMetric]
 
 
