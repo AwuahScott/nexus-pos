@@ -773,6 +773,7 @@ def create_sale(
                     product_name=product.name,
                     quantity=item.quantity,
                     unit_price=effective_unit_price,
+                    unit_cost=product.cost_price,
                     discount_amount=line_discount,
                 )
             )
