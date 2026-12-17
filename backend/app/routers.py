@@ -349,7 +349,15 @@ def delete_organization(
     if not org:
         raise HTTPException(status_code=404, detail="Organization not found.")
 
-    # Delete sales first because Sale -> Shop and SaleItem -> Product use ondelete="RESTRICT"
+    # 1. Clear inter-branch stock transfers referencing shops
+    transfers = db.scalars(
+        select(models.StockTransfer).where(models.StockTransfer.organization_id == org.id)
+    ).all()
+    for t in transfers:
+        db.delete(t)
+    db.flush()
+
+    # 2. Clear sales & sale_items (which use ondelete="RESTRICT")
     shop_ids = db.scalars(select(models.Shop.id).where(models.Shop.organization_id == org.id)).all()
     if shop_ids:
         sales = db.scalars(select(models.Sale).where(models.Sale.shop_id.in_(shop_ids))).all()
@@ -357,6 +365,7 @@ def delete_organization(
             db.delete(sale)
         db.flush()
 
+    # 3. Delete organization (cascades to shops, products, and users)
     db.delete(org)
     db.commit()
     return None
