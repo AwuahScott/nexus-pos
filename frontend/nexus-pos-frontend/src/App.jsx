@@ -1,3 +1,4 @@
+import LandingPage from './LandingPage';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Store,
@@ -612,6 +613,8 @@ const EMPTY_TRANSFER = { from_shop_id: '', to_shop_id: '', product_id: '', quant
 export default function App() {
   // Auth
   const [token, setToken] = useState(() => localStorage.getItem('nexus_token') || '');
+  const [showLoginScreen, setShowLoginScreen] = useState(false);
+
   const [currentUser, setCurrentUser] = useState(() => {
     try {
       const saved = localStorage.getItem('nexus_user');
@@ -860,6 +863,7 @@ export default function App() {
     localStorage.removeItem('nexus_days');
     localStorage.removeItem('nexus_days_at');
     setToken('');
+    setShowLoginScreen(false);
     setCurrentUser(null);
     setBusinessName('');
     setBilling(null);
@@ -880,6 +884,31 @@ export default function App() {
     setCartOpen(false);
     setActiveTab('pos');
   };
+
+   const applyLoginSession = (loginData) => {
+    const biz = loginData.business_name || '';
+    const days = loginData.days_remaining ?? null;
+    const bill = loginData.billing ?? null;
+    const stamp = Date.now();
+
+    localStorage.setItem('nexus_token', loginData.access_token);
+    localStorage.setItem('nexus_user', JSON.stringify(loginData.user));
+    localStorage.setItem('nexus_business', biz);
+    localStorage.setItem('nexus_days', JSON.stringify(days));
+    localStorage.setItem('nexus_days_at', String(stamp));
+    localStorage.setItem('nexus_billing', JSON.stringify(bill));
+
+    setToken(loginData.access_token);
+    setCurrentUser(loginData.user);
+    setBusinessName(biz);
+    setDaysRemaining(days);
+    setDaysStamp(stamp);
+    setBilling(bill);
+    setShowLoginScreen(false);
+    setAuthForm((f) => ({ ...f, password: '' }));
+    setActiveTab(loginData.user?.role === 'super_admin' ? 'orgs' : 'pos');
+  };
+ 
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault();
@@ -2103,9 +2132,24 @@ export default function App() {
 
   /* ================= SIGN IN ================= */
   if (!token || !currentUser) {
+       if (!showLoginScreen) {
+      return (
+        <LandingPage
+          onLoginSuccess={applyLoginSession}
+          onOpenLoginModal={() => setShowLoginScreen(true)}
+        />
+      );
+    }
     return (
       <div className="min-h-dvh bg-slate-950 text-slate-100 flex items-center justify-center p-4 sm:p-6">
         <div className={`${card} w-full max-w-md p-6 sm:p-8 shadow-2xl shadow-black/40`}>
+           <button
+            type="button"
+            onClick={() => setShowLoginScreen(false)}
+            className="mb-5 text-xs font-semibold text-emerald-400 hover:text-emerald-300 inline-flex items-center gap-1"
+          >
+            ← Back to NexusPOS Website
+          </button>
           <div className="flex items-center gap-3 mb-6">
             <div className="w-11 h-11 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
               <Store className="w-6 h-6" />
